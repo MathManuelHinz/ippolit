@@ -1,0 +1,15 @@
+services:
+  ippolit:
+    image: archlinux:base
+    working_dir: /home/usaer/Documents/repos/ippolit
+    volumes:
+      - /home/usaer/Documents/repos/ippolit:/home/usaer/Documents/repos/ippolit
+      - /usr:/usr:ro
+    environment:
+      - IPPOLIT_API_HOST=0.0.0.0
+      - IPPOLIT_API_DEBUG=false
+      - PATH=/home/usaer/Documents/repos/ippolit/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    ports:
+      - "8008:8008"
+      - "8050:8050"
+    command: /bin/sh /home/usaer/Documents/repos/ippolit/start.sh
