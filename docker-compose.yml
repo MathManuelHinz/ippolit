@@ -5,9 +5,13 @@ services:
     volumes:
       - /home/usaer/Documents/repos/ippolit:/home/usaer/Documents/repos/ippolit
       - /usr:/usr:ro
+      - /home/usaer/.local/share/uv/python:/home/usaer/.local/share/uv/python:ro
+      - /home/usaer/.config/ippolit:/home/usaer/.config/ippolit
     environment:
       - IPPOLIT_API_HOST=0.0.0.0
       - IPPOLIT_API_DEBUG=false
+      - TZ=Europe/Berlin
+      - IPPOLIT_GOOGLE_CONFIG_DIR=/home/usaer/.config/ippolit
       - PATH=/home/usaer/Documents/repos/ippolit/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     ports:
       - "8008:8008"

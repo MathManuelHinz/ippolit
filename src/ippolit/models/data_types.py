@@ -27,11 +27,11 @@ class DataType(Base):
     
     __tablename__ = "data_types"
     
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, nullable=False, index=True)
-    description = Column(Text, nullable=True)
-    data_kind = Column(SQLEnum(DataKind), nullable=False)
-    unit = Column(String(50), nullable=True)  # e.g., 'kg', 'mg', etc.
+    id: Mapped[int] = Column(Integer, primary_key=True, index=True)
+    name: Mapped[str] = Column(String(100), unique=True, nullable=False, index=True)
+    description: Mapped[str | None] = Column(Text, nullable=True)
+    data_kind: Mapped[DataKind] = Column(SQLEnum(DataKind), nullable=False)
+    unit: Mapped[str | None] = Column(String(50), nullable=True)  # e.g., 'kg', 'mg', etc.
     
     # Relationships to entry types
     scalar_entries: Mapped[List[ScalarEntry]] = relationship(

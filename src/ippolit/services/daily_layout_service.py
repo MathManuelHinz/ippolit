@@ -11,6 +11,10 @@ from ..models import DataType, DataKind
 from ..utils.dates import is_weekday, is_weekend
 from .entry_service import ScalarEntryService, ArrayEntryService, TaskEntryService
 
+# Scalars written with this value on every new day instead of staying empty
+# (e.g. a daily medication); a day's value can still be changed, e.g. to 0
+DAILY_DEFAULTS: Dict[str, float] = {}
+
 
 class DailyLayoutService:
     """Service for managing daily layouts and automatically creating empty entries."""
@@ -53,11 +57,11 @@ class DailyLayoutService:
         for data_type in data_types:
             try:
                 if data_type.data_kind == DataKind.SCALAR:
-                    # Create empty scalar entry (value=None means unfilled)
+                    # Create empty scalar entry (value=None means unfilled) or the daily default
                     existing = self.scalar_service.get_entry(data_type.id, target_date)
                     if not existing:
                         entry = self.scalar_service.create_or_update_entry(
-                            data_type.id, target_date, None
+                            data_type.id, target_date, DAILY_DEFAULTS.get(data_type.name)
                         )
                         created_entries["scalars"].append({
                             "data_type": data_type.name,
@@ -102,6 +106,22 @@ class DailyLayoutService:
             )
         }
     
+    def fill_daily_defaults(self, start_date: date, end_date: date) -> int:
+        """Write the DAILY_DEFAULTS value on every day of the range without a value; returns how many."""
+        from ..utils.dates import get_date_range
+
+        written = 0
+        for name, value in DAILY_DEFAULTS.items():
+            data_type = self.db.query(DataType).filter(DataType.name == name).first()
+            if not data_type:
+                continue
+            for target_date in get_date_range(start_date, end_date):
+                entry = self.scalar_service.get_entry(data_type.id, target_date)
+                if entry is None or entry.value is None:
+                    self.scalar_service.create_or_update_entry(data_type.id, target_date, value)
+                    written += 1
+        return written
+
     def get_daily_summary(self, target_date: date) -> Dict[str, Any]:
         """Get a complete summary of all data for a specific date."""
         data_types = self.db.query(DataType).order_by(DataType.name).all()

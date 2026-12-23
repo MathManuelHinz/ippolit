@@ -5,7 +5,7 @@ from typing import Generator
 from fastapi import Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from ..database import get_db
+from ..database import get_db, get_kovaaks_db, get_timeseries_db
 from ..models import DataType
 from ..services import (
     EntryService,
@@ -13,6 +13,8 @@ from ..services import (
     ArrayEntryService,
     TaskEntryService,
     DailyLayoutService,
+    TimeseriesService,
+    KovaaksService,
 )
 
 
@@ -20,6 +22,16 @@ from ..services import (
 def get_database_session() -> Generator[Session, None, None]:
     """Get database session dependency."""
     yield from get_db()
+
+
+def get_timeseries_session() -> Generator[Session, None, None]:
+    """Get timeseries database session dependency."""
+    yield from get_timeseries_db()
+
+
+def get_kovaaks_session() -> Generator[Session, None, None]:
+    """Get KovaaK's database session dependency."""
+    yield from get_kovaaks_db()
 
 
 # Service Dependencies
@@ -46,6 +58,16 @@ def get_task_entry_service(db: Session = Depends(get_database_session)) -> TaskE
 def get_daily_layout_service(db: Session = Depends(get_database_session)) -> DailyLayoutService:
     """Get daily layout service dependency."""
     return DailyLayoutService(db)
+
+
+def get_timeseries_service(db: Session = Depends(get_timeseries_session)) -> TimeseriesService:
+    """Get timeseries service dependency."""
+    return TimeseriesService(db)
+
+
+def get_kovaaks_service(db: Session = Depends(get_kovaaks_session)) -> KovaaksService:
+    """Get KovaaK's service dependency."""
+    return KovaaksService(db)
 
 
 # Data Type Validation Dependencies

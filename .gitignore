@@ -61,6 +61,20 @@ local_settings.py
 db.sqlite3
 db.sqlite3-journal
 
+# AirGradient timeseries database (large, not tracked)
+timeseries.db
+timeseries.db-wal
+timeseries.db-shm
+kovaaks.db
+car.db
+laundry.db
+printer.db
+vacuum.db
+notes.db
+tasks.db
+food.db
+symptoms.db
+
 # Flask stuff:
 instance/
 .webassets-cache
@@ -205,3 +219,18 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Pleos (car) API credentials
+pleos_cred.json
+
+# Miele 3rd Party API credentials
+miele_cred.json
+
+# google
+token.json
+
+
+# Secrets: API keys and OAuth test requests (never commit)
+keys.json
+Codelab.http
+client_secret*.json
