@@ -2171,8 +2171,26 @@ def food_today() -> date:
     return (datetime.now() - timedelta(hours=4)).date()
 
 
+# Headings of the food groups in the Log food card, in this order (see food_group)
+FOOD_GROUPS = ["Meals", "Huel", "Drinks"]
+
+
+def food_group(item: Dict[str, Any]) -> int:
+    """Index in FOOD_GROUPS: meals (no drink), Huel (a drink that is a meal: 100 kcal or more), other drinks."""
+    if not item.get("fluid_ml"):
+        return 0
+    return 1 if (item.get("kcal_per_unit") or 0) >= 100 else 2
+
+
+def by_food_group(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Meals, then Huel, then drinks; within a group in the order given."""
+    return sorted(items, key=food_group)
+
+
 def food_choices(items: List[Dict[str, Any]]) -> Dict[str, str]:
-    return {**{str(i["id"]): i["name"] for i in items}, FOOD_FREE: "Other (free text)"}
+    """Whole meals, then the parts of meals (ingredients), then Huel, then drinks."""
+    ordered = sorted(items, key=lambda i: (food_group(i), bool(i.get("part_of"))))
+    return {**{str(i["id"]): i["name"] for i in ordered}, FOOD_FREE: "Other (free text)"}
 
 
 def plural(unit: str, amount: float) -> str:
@@ -5060,9 +5078,13 @@ def server(input: Inputs, output: Outputs, session: Session):
             return ui.p("API not reachable", class_="text-danger")
         by_id = {i["id"]: i for i in items}
         rows = []
-        for i in items:
+        group = None
+        for i in by_food_group(items):
             if not i["active"] or i.get("part_of"):
                 continue  # parts of a meal are offered under their meal
+            if food_group(i) != group:
+                group = food_group(i)
+                rows.append(ui.div(FOOD_GROUPS[group], class_="small fw-semibold text-muted" + (" mt-2" if rows else "")))
             rows.append(ui.tags.button(i["name"], type="button", class_="btn btn-outline-success btn-sm text-start",
                                        title=i.get("components") or "", onclick=click_js("food_quick", int(i["id"]))))
             parts = [(by_id[p["id"]], p) for p in i.get("parts", []) if p["id"] in by_id and by_id[p["id"]]["active"]]
