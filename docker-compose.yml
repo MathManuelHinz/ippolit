@@ -1,3 +1,7 @@
+# Not in a pod: a pod has its own network, the host network needs a container on its own
+x-podman:
+  in_pod: false
+
 services:
   ippolit:
     image: archlinux:base
@@ -13,7 +17,8 @@ services:
       - TZ=Europe/Berlin
       - IPPOLIT_GOOGLE_CONFIG_DIR=/home/usaer/.config/ippolit
       - PATH=/home/usaer/Documents/repos/ippolit/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    ports:
-      - "8008:8008"
-      - "8050:8050"
+    # The host's network (2026-12-23): the API (8008) and the website (8050) listen on the PC
+    # directly, and 127.0.0.1 is the PC itself, so the local language model (127.0.0.1:8080)
+    # can write the summary when notes are merged
+    network_mode: host
     command: /bin/sh /home/usaer/Documents/repos/ippolit/start.sh

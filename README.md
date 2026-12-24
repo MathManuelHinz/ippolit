@@ -360,6 +360,8 @@ The `dictate` tool (in the local-llm-agent folder, `voice/dictate`) records a
 note at the PC, transcribes it locally and lets the local language model tidy
 and summarise it. After each note it sends the texts to ippolit, which keeps
 them in a separate database `notes.db`; the audio stays in the tool's folder.
+Notes can also be recorded on the phone in the Notes tab (see *Voice notes from
+the phone* below).
 
 - **API:** `PUT /api/v1/notes/{key}` stores a note or replaces the one with the
   same key (the key is the tool's folder name, so sending a note again after a
@@ -374,6 +376,42 @@ them in a separate database `notes.db`; the audio stays in the tool's folder.
   model, so headings and bullets are laid out by ippolit itself and nothing in
   a note is ever taken as HTML.
 - `dictate sync` sends all notes again (for notes made while ippolit was down).
+- **Merging:** tick two or more notes in the Notes tab and press *Merge selected*
+  (a title is optional). The local language model writes one summary for all of
+  them (later notes win where they disagree); the merged note's tidied text and
+  transcript hold the original texts, oldest first, each under a heading with
+  its title and time. The notes themselves stay unchanged in `notes.db` but are
+  hidden from the list and the search. *Undo merge* on the merged note shows
+  them again and removes the merged note; deleting a merged note does the same.
+  A merged note can be merged again; undo the outer merge first.
+  API: `POST /api/v1/notes/merge` `{"ids": [..], "title": null}` (waits for the
+  model), `POST /api/v1/notes/{id}/unmerge`, `GET /api/v1/notes?merged=true`
+  also lists the hidden notes. `dictate` sending a hidden note again keeps it
+  hidden; the merged note keeps the text it had when it was merged.
+- **The language model:** the llama-server router of the local-llm-agent folder
+  at `IPPOLIT_LLM_URL` (default `http://127.0.0.1:8080`). A model that is loaded
+  is always used, so nothing running is swapped out; with none loaded it asks
+  for `IPPOLIT_LLM_MODEL` (default `mistral5-nano`). The container runs in the
+  host network (`network_mode: host` in `docker-compose.yml`) so that 127.0.0.1
+  is the PC; after changing the compose file: `systemctl --user stop ippolit`,
+  `podman-compose down`, `podman-compose up --no-start`, `systemctl --user start ippolit`.
+- **Voice notes from the phone:** the *New voice note* card at the top of the
+  Notes tab records in the browser (*Record*, then *Stop and send*) or takes a
+  recording from another app (*Choose a recording...*). Recording in the browser
+  needs a secure page: the tailnet address `https://<pc>.<tailnet>.ts.net`
+  (served by `tailscale serve`) or `localhost`; the plain `http://<ip>:8050`
+  only offers the file choice. The screen is kept on while recording.
+  The upload goes to `POST /api/v1/notes/audio` (multipart `file`, optional
+  `name` and `recorded_at`), which puts it whole into `voice_inbox/`
+  (`IPPOLIT_NOTES_INBOX`, max `IPPOLIT_NOTES_MAX_AUDIO_MB` = 200) as
+  `<YYYY-mm-dd_HHMMSS>[_name].<ext>`, the time the recording started. On the PC
+  the systemd user unit `dictate-inbox.path` sees it and runs `dictate inbox`,
+  which makes a note of it (sent here as usual) and keeps the file in the note's
+  folder. A file it cannot read goes to `voice_inbox/failed/` with a
+  `.error.txt`; the card shows it with *Try again* and *Discard* (moves it to
+  `failed/discarded/`, nothing is deleted).
+  API: `GET /api/v1/notes/inbox` (pending and failed),
+  `POST /api/v1/notes/inbox/failed/{file}/retry`, `.../discard`.
 
 ## Robot vacuum (MOVA, through its cloud)
 

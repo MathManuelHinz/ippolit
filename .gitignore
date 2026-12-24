@@ -236,5 +236,8 @@ keys.json
 Codelab.http
 client_secret*.json
 
+# Voice recordings uploaded on the website, waiting for the dictate tool
+voice_inbox/
+
 # Google Calendar copy (private events)
 calendar.ics

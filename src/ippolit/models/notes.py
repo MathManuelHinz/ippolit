@@ -38,3 +38,8 @@ class DictatedNote(NotesBase):
     audio_seconds = Column(Float, nullable=True)
     created_at = Column(DateTime, nullable=False)  # naive UTC
     updated_at = Column(DateTime, nullable=False)
+    # Merging: the merged note is an ordinary note (key merged_...) whose text holds the original
+    # texts; each source note points to it here and is hidden from the list until the merge is
+    # undone. A merged note can itself be merged again (nested).
+    merged_into_id = Column(Integer, nullable=True, index=True)
+    merged_at = Column(DateTime, nullable=True)  # naive UTC; set on the merged note

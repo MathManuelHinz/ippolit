@@ -17,6 +17,7 @@ Ultrahuman Metrics Imported:
 - temperature: Average body temperature
 """
 
+import asyncio
 import os
 import re
 import requests
@@ -473,6 +474,59 @@ class DataAPI:
             return response.json()["notes"]
         except requests.RequestException as e:
             print(f"Error getting notes: {e}")
+            return None
+
+    def note_request(self, method: str, path: str, body: Optional[Dict[str, Any]] = None,
+                     timeout: float = 30) -> tuple:
+        """A change to the notes; returns (ok, the response JSON or an error text). A merge waits
+        for the local language model, so it is given a long timeout."""
+        try:
+            response = requests.request(method, f"{self.base_url}/notes{path}", json=body, timeout=timeout)
+            if response.status_code >= 400:
+                try:
+                    detail = response.json().get("detail", response.text)
+                except ValueError:
+                    detail = response.text
+                if isinstance(detail, list):  # validation errors
+                    detail = "; ".join(str(d.get("msg")) for d in detail)
+                return False, str(detail)
+            return True, response.json() if response.content else None
+        except requests.Timeout:
+            return False, "the language model took too long"
+        except Exception as e:
+            print(f"Error in note request {method} {path}: {e}")
+            return False, "API not reachable"
+
+    def upload_note_audio(self, path: str, filename: str, content_type: Optional[str], name: Optional[str],
+                          recorded_at: Optional[str]) -> tuple:
+        """A voice recording for the dictate tool on the PC; returns (ok, the response JSON or an error text)."""
+        try:
+            with open(path, "rb") as f:
+                response = requests.post(
+                    f"{self.base_url}/notes/audio",
+                    files={"file": (filename, f, content_type or "application/octet-stream")},
+                    data={k: v for k, v in {"name": name, "recorded_at": recorded_at}.items() if v},
+                    timeout=300,
+                )
+            if response.status_code >= 400:
+                try:
+                    detail = response.json().get("detail", response.text)
+                except ValueError:
+                    detail = response.text
+                return False, str(detail)
+            return True, response.json()
+        except Exception as e:
+            print(f"Error uploading a voice note: {e}")
+            return False, "API not reachable"
+
+    def get_note_inbox(self) -> Optional[Dict[str, Any]]:
+        """Uploaded recordings dictate has not finished yet (pending) or could not use (failed)."""
+        try:
+            response = requests.get(f"{self.base_url}/notes/inbox", timeout=10)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as e:
+            print(f"Error getting the voice inbox: {e}")
             return None
 
     def get_laundry_devices(self) -> Optional[Dict[str, Any]]:
@@ -1540,8 +1594,25 @@ def plain_markdown(text: str) -> List[Any]:
     return blocks
 
 
-def note_card(note: Dict[str, Any]) -> Any:
-    """One dictated note: title, when, its summary, and the texts folded away below."""
+def raw_transcript(text: str, merged: bool) -> List[Any]:
+    """The raw transcript, word for word. In a merged note the merge put a line
+    "## <title> · <time>" before each note's transcript: those become headings; nothing else of
+    the transcript is read as Markdown (it is what the speech model heard)."""
+    if not merged:
+        return [ui.p(text, class_="mt-2 small")]
+    blocks: List[Any] = []
+    for part in re.split(r"\n\s*\n", text or ""):
+        part = part.strip()
+        if part.startswith("## ") and "\n" not in part:
+            blocks.append(ui.div(part[3:].strip(), class_="fw-bold small mt-3 mb-1"))
+        elif part:
+            blocks.append(ui.p(part, class_="small mb-2"))
+    return [ui.div(*blocks, class_="mt-2")]
+
+
+def note_card(note: Dict[str, Any], picked: bool = False) -> Any:
+    """One dictated note: a checkbox to choose it for merging, title, when, its summary, and the
+    texts folded away below. A merged note also names its source notes and can be undone."""
     recorded = datetime.fromisoformat(note["recorded_at"])
     facts = [x for x in [
         recorded.strftime("%a %d.%m.%Y %H:%M"),
@@ -1560,10 +1631,28 @@ def note_card(note: Dict[str, Any]) -> Any:
                                       ui.div(*plain_markdown(note["text"]), class_="mt-2")))
     if note.get("transcript"):
         folded.append(ui.tags.details(ui.tags.summary("Raw transcript", class_="text-muted small"),
-                                      ui.p(note["transcript"], class_="mt-2 small")))
+                                      *raw_transcript(note["transcript"], bool(note.get("merged_from")))))
+    merged_from = note.get("merged_from") or []
+    merged_line = None
+    if merged_from:
+        names = [f"{s.get('title') or s['key']} ({datetime.fromisoformat(s['recorded_at']):%d.%m. %H:%M})"
+                 for s in merged_from]
+        merged_line = ui.div(
+            ui.span(f"Merged from {len(merged_from)} notes: " + "; ".join(names), class_="me-2"),
+            ui.tags.button("Undo merge", type="button", class_="btn btn-sm btn-outline-secondary py-0",
+                           onclick=click_js("note_unmerge", int(note["id"]))),
+            class_="small text-muted mb-2",
+        )
     return ui.card(
-        ui.card_header(ui.tags.strong(note.get("title") or "Note without a summary"),
-                       ui.span("  " + " · ".join(facts), class_="text-muted small")),
+        ui.card_header(
+            ui.tags.input(type="checkbox", class_="form-check-input me-2", checked="checked" if picked else None,
+                          title="Choose for merging", onclick=click_js("note_pick", int(note["id"])),
+                          style="cursor: pointer;"),
+            ui.tags.strong(note.get("title") or "Note without a summary"),
+            ui.span(" merged", class_="badge text-bg-secondary ms-2") if merged_from else None,
+            ui.span("  " + " · ".join(facts), class_="text-muted small"),
+        ),
+        merged_line,
         ui.div(*plain_markdown(summary)) if summary
         else ui.p(note.get("excerpt") or "", class_="text-muted"),
         *folded,
@@ -1715,6 +1804,97 @@ WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 CAR_BATTERY_COLOR = "#1baf7a"
 CAR_DISTANCE_COLOR = "#2a78d6"
 CAR_CHARGED_COLOR = "#eda100"
+
+
+VOICE_RECORDER_HTML = """
+<div class="d-flex align-items-center gap-2 mb-2">
+  <button type="button" id="vn_rec" class="btn btn-danger flex-grow-1">&#9679; Record</button>
+  <button type="button" id="vn_stop" class="btn btn-dark flex-grow-1" style="display:none">&#9632; Stop and send</button>
+  <span id="vn_time" class="font-monospace" style="display:none">0:00</span>
+</div>
+<div id="vn_msg" class="small mb-2"></div>
+"""
+
+# Records in the browser (needs the https:// address; the phone asks once for the microphone) and
+# hands the recording to the hidden-in-plain-sight file input notes_audio, which uploads it like a
+# chosen file. The name carries the start time, so the note is filed under it. The screen is kept
+# on while recording: a phone that locks may pause the page and its connection.
+VOICE_RECORDER_JS = """
+(function () {
+  const $ = id => document.getElementById(id);
+  const rec = $('vn_rec'), stop = $('vn_stop'), time = $('vn_time'), msg = $('vn_msg');
+  const say = (text, cls) => { msg.className = 'small mb-2 ' + (cls || 'text-muted'); msg.textContent = text; };
+  if (!(window.isSecureContext && navigator.mediaDevices && window.MediaRecorder)) {
+    rec.disabled = true;
+    say('Recording here needs the https:// address of this website (the tailnet one); '
+        + 'you can still choose a recording made with another app.');
+    return;
+  }
+  let recorder = null, chunks = [], started = null, timer = null, lock = null;
+  const pad = n => String(n).padStart(2, '0');
+  const ui = on => {
+    rec.style.display = on ? 'none' : ''; stop.style.display = on ? '' : 'none'; time.style.display = on ? '' : 'none';
+  };
+  rec.onclick = async () => {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    } catch (e) {
+      say('No microphone: ' + e.message, 'text-danger');
+      return;
+    }
+    const type = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4']
+      .find(t => MediaRecorder.isTypeSupported(t)) || '';
+    recorder = new MediaRecorder(stream, type ? {mimeType: type} : {});
+    chunks = []; started = new Date();
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      clearInterval(timer); ui(false);
+      if (lock) { lock.release().catch(() => {}); lock = null; }
+      send();
+    };
+    recorder.start(1000);
+    try { lock = await navigator.wakeLock.request('screen'); } catch (e) { lock = null; }
+    ui(true); say('Recording ... press Stop when you are done.', 'text-danger');
+    time.textContent = '0:00';
+    timer = setInterval(() => {
+      const s = Math.round((Date.now() - started) / 1000);
+      time.textContent = Math.floor(s / 60) + ':' + pad(s % 60);
+    }, 500);
+  };
+  stop.onclick = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); };
+  // the server's answer (sent / not sent) replaces 'Sending ...'
+  window.jQuery(document).on('shiny:value', e => {  // Shiny's events come through jQuery only
+    if (e.name === 'notes_inbox_status' && msg.textContent.startsWith('Sending')) say('');
+  });
+  window.addEventListener('beforeunload', e => {
+    if (recorder && recorder.state === 'recording') { e.preventDefault(); e.returnValue = ''; }
+  });
+  function send() {
+    const mime = (recorder.mimeType || 'audio/webm').split(';')[0];
+    const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm';
+    const d = started;
+    const stamp = d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + '_'
+      + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+    const file = new File(chunks, 'recording_' + stamp + '.' + ext, {type: mime});
+    if (!(window.Shiny && Shiny.shinyapp && Shiny.shinyapp.isConnected())) {
+      // the page lost ippolit: keep the recording on the phone instead of losing it
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file); a.download = file.name; a.textContent = 'Save the recording';
+      say('The connection to ippolit was lost, nothing was sent. ', 'text-danger');
+      msg.appendChild(a);
+      msg.appendChild(document.createTextNode(', reload the page and choose it below.'));
+      return;
+    }
+    const input = $('notes_audio'), list = new DataTransfer();
+    list.items.add(file);
+    input.files = list.files;
+    input.dispatchEvent(new Event('change', {bubbles: true}));
+    say('Sending ' + Math.round(file.size / 1024) + ' KB ...');
+  }
+})();
+"""
 
 
 def click_js(input_id: str, value: Any) -> str:
@@ -2613,20 +2793,49 @@ app_ui = ui.page_navbar(
     ui.nav_panel(
         "Notes",
         ui.layout_columns(
-            ui.card(
-                ui.card_header("Dictated notes"),
-                ui.input_text("notes_search", "Search:", placeholder="word in a note"),
-                ui.input_select(
-                    "notes_timeframe", "Timeframe:",
-                    choices={"7": "Last 7 days", "30": "Last 30 days", "365": "Last year", "0": "All notes"},
-                    selected="30",
+            ui.div(
+                ui.card(
+                    ui.card_header("New voice note"),
+                    ui.HTML(VOICE_RECORDER_HTML),
+                    ui.input_text("notes_audio_name", None, placeholder="Name (optional)", width="100%"),
+                    ui.input_file("notes_audio", None, accept=["audio/*"], width="100%",
+                                  button_label="Choose a recording...", placeholder="or one from another app"),
+                    ui.output_ui("notes_inbox_status"),
+                    ui.p(
+                        "The recording goes to the dictate tool on the PC, which transcribes it and writes the "
+                        "tidied text and summary; the note then shows up in the list, a minute or two for a "
+                        "short one. Keep this page open until it says sent.",
+                        class_="text-muted small mb-0",
+                    ),
+                    ui.tags.script(VOICE_RECORDER_JS),
                 ),
-                ui.output_ui("notes_count"),
-                ui.p(
-                    "Notes come from the dictate tool on this PC: it sends the summary, the tidied text "
-                    "and the raw transcript after each recording (dictate sync sends older ones). "
-                    "The audio stays in the tool's folder.",
-                    class_="text-muted small",
+                ui.card(
+                    ui.card_header("Dictated notes"),
+                    ui.input_text("notes_search", "Search:", placeholder="word in a note"),
+                    ui.input_select(
+                        "notes_timeframe", "Timeframe:",
+                        choices={"7": "Last 7 days", "30": "Last 30 days", "365": "Last year", "0": "All notes"},
+                        selected="30",
+                    ),
+                    ui.output_ui("notes_count"),
+                    ui.tags.hr(),
+                    ui.output_ui("notes_picked"),
+                    ui.input_text("notes_merge_title", None, placeholder="Title (optional; else the model writes one)"),
+                    ui.input_task_button("notes_merge", "Merge selected", label_busy="Merging ...",
+                                         class_="btn-primary w-100"),
+                    ui.output_ui("notes_merge_status"),
+                    ui.p(
+                        "Merging: tick two or more notes. The local language model writes one summary for "
+                        "them all; the merged note keeps the original texts and transcripts, and the notes "
+                        "themselves are hidden until you press Undo merge on it.",
+                        class_="text-muted small mt-2",
+                    ),
+                    ui.p(
+                        "Notes come from the dictate tool on this PC: it sends the summary, the tidied text "
+                        "and the raw transcript after each recording (dictate sync sends older ones). "
+                        "The audio stays in the tool's folder.",
+                        class_="text-muted small",
+                    ),
                 ),
             ),
             ui.output_ui("notes_list"),
@@ -3740,11 +3949,192 @@ def server(input: Inputs, output: Outputs, session: Session):
 
     # Notes tab
 
+    notes_version = reactive.value(0)  # raised after a merge or an undo: reloads the list
+    notes_selection = reactive.value(frozenset())  # ids ticked for merging
+    notes_message = reactive.value(None)  # (ok, text) of the last merge or undo
+    notes_unmerging = reactive.value(None)  # the merged note whose undo is being confirmed
+
+    def notes_changed() -> None:
+        notes_version.set(notes_version() + 1)
+
+    notes_audio_message = reactive.value(None)  # (ok, text) of the last upload or retry
+    inbox_seen = {"pending": None}  # file names pending at the last look
+
+    def _inbox_key():
+        inbox = api.get_note_inbox()
+        return json.dumps(inbox, sort_keys=True) if inbox is not None else None
+
+    @reactive.poll(_inbox_key, 5)
+    def note_inbox():
+        """Uploaded recordings waiting for dictate, and failed ones; changes only when they do, so
+        nothing is redrawn while nothing happens."""
+        key = _inbox_key()
+        return json.loads(key) if key else None
+
+    @reactive.effect
+    def _inbox_finished():
+        inbox = note_inbox()
+        pending = {f["file"] for f in inbox["pending"]} if inbox else None
+        before = inbox_seen["pending"]
+        inbox_seen["pending"] = pending
+        if before and pending is not None and before - pending:
+            with reactive.isolate():
+                notes_changed()  # dictate is done with one: its note is in the list now
+                if not pending and (notes_audio_message() or (False,))[0]:
+                    notes_audio_message.set((True, "Done: the note is in the list."))
+
+    @reactive.effect
+    @reactive.event(input.notes_audio)
+    def _upload_note_audio():
+        name = (input.notes_audio_name() or "").strip() or None
+        texts, all_ok = [], True
+        for f in input.notes_audio() or []:
+            m = re.fullmatch(r"recording_(\d{4}-\d\d-\d\d_\d{6})\.\w+", f["name"])
+            recorded = datetime.strptime(m.group(1), "%Y-%m-%d_%H%M%S").isoformat() if m else None
+            ok, result = api.upload_note_audio(f["datapath"], f["name"], f.get("type"), name, recorded)
+            all_ok &= ok
+            texts.append(f"Sent ({round(f['size'] / 1024)} KB); the note follows." if ok else f"Not sent: {result}")
+        notes_audio_message.set((all_ok, " ".join(texts)))
+        if all_ok:
+            ui.update_text("notes_audio_name", value="")
+
+    @reactive.effect
+    @reactive.event(input.notes_audio_retry)
+    def _retry_note_audio():
+        file = input.notes_audio_retry()["value"]
+        ok, result = api.note_request("POST", f"/inbox/failed/{file}/retry")
+        notes_audio_message.set((ok, "Trying again." if ok else f"Not retried: {result}"))
+
+    @reactive.effect
+    @reactive.event(input.notes_audio_discard)
+    def _discard_note_audio():
+        file = input.notes_audio_discard()["value"]
+        ok, result = api.note_request("POST", f"/inbox/failed/{file}/discard")
+        notes_audio_message.set((ok, "Put aside (kept in voice_inbox/failed/discarded on the PC)." if ok
+                                 else f"Not put aside: {result}"))
+
+    @render.ui
+    def notes_inbox_status():
+        message, inbox = notes_audio_message(), note_inbox()
+        parts = []
+        if message:
+            ok, text = message
+            parts.append(ui.p(text, class_="small mb-1 " + ("text-success" if ok else "text-danger")))
+        if inbox and inbox["pending"]:
+            n = len(inbox["pending"])
+            since = min(datetime.fromisoformat(f["uploaded_at"]) for f in inbox["pending"])
+            parts.append(ui.p(f"Turning {n} recording{'s' if n != 1 else ''} into a note "
+                              f"(waiting since {since:%H:%M}) ...", class_="small mb-1 text-primary"))
+        for f in (inbox or {}).get("failed", []):
+            when = datetime.fromisoformat(f.get("recorded_at") or f["uploaded_at"])
+            reason = (f.get("error") or "unknown reason").splitlines()[0][:160]
+            parts.append(ui.div(
+                ui.span(f"Recording of {when:%d.%m. %H:%M} failed: {reason} ", class_="small text-danger"),
+                ui.tags.button("Try again", type="button", class_="btn btn-sm btn-outline-secondary py-0 me-1",
+                               onclick=click_js("notes_audio_retry", f["file"])),
+                ui.tags.button("Discard", type="button", class_="btn btn-sm btn-outline-secondary py-0",
+                               onclick=click_js("notes_audio_discard", f["file"])),
+                class_="mb-1",
+            ))
+        return ui.div(*parts) if parts else None
+
     @reactive.calc
     def dictated_notes():
         """Notes of the chosen timeframe that contain the search text; reloaded every minute."""
         reactive.invalidate_later(60)
+        notes_version()
         return api.get_notes(int(input.notes_timeframe()), (input.notes_search() or "").strip())
+
+    @reactive.effect
+    @reactive.event(input.note_pick)
+    def pick_note():
+        note_id = int(input.note_pick()["value"])
+        notes_selection.set(notes_selection() ^ {note_id})
+
+    @output
+    @render.ui
+    def notes_picked():
+        n = len(notes_selection())
+        return ui.p(f"{n} note{'s' if n != 1 else ''} ticked" if n else "Tick notes to merge them.",
+                    class_="small mb-1")
+
+    @ui.bind_task_button(button_id="notes_merge")
+    @reactive.extended_task
+    async def merge_task(ids: List[int], title: Optional[str]):
+        # in a thread: the model may take minutes, and the website stays usable meanwhile
+        return await asyncio.to_thread(api.note_request, "POST", "/merge", {"ids": ids, "title": title}, 2000)
+
+    @reactive.effect
+    @reactive.event(input.notes_merge)
+    def start_merge():
+        shown = {int(n["id"]) for n in dictated_notes() or []}
+        ids = sorted(notes_selection() & shown)
+        if len(ids) < 2:
+            notes_message.set((False, "Tick at least two notes of the list."))
+            return
+        notes_message.set((True, f"Merging {len(ids)} notes; the local model writes the summary "
+                                 "(a minute or two, longer if it has to be loaded) ..."))
+        merge_task.invoke(ids, (input.notes_merge_title() or "").strip() or None)
+
+    @reactive.effect
+    def merge_done():
+        if merge_task.status() != "success":
+            return
+        ok, result = merge_task.result()
+        with reactive.isolate():
+            if ok:
+                notes_message.set((True, f"Merged into \u201c{result.get('title')}\u201d. Undo merge on it brings "
+                                         "the notes back."))
+                notes_selection.set(frozenset())
+                ui.update_text("notes_merge_title", value="")
+                notes_changed()
+            else:
+                notes_message.set((False, f"Not merged: {result}"))
+
+    @output
+    @render.ui
+    def notes_merge_status():
+        message = notes_message()
+        if not message:
+            return None
+        ok, text = message
+        return ui.p(text, class_="small mt-2 " + ("text-success" if ok else "text-danger"))
+
+    @reactive.effect
+    @reactive.event(input.note_unmerge)
+    def ask_unmerge():
+        note_id = int(input.note_unmerge()["value"])
+        note = next((n for n in dictated_notes() or [] if int(n["id"]) == note_id), None)
+        if note is None:
+            return
+        notes_unmerging.set(note)
+        count = len(note.get("merged_from") or [])
+        ui.modal_show(ui.modal(
+            ui.p("Undo the merge ", ui.tags.strong(note.get("title") or "merged note"),
+                 f"? Its {count} notes come back as they were, and the merged note with its summary is removed."),
+            title="Undo merge",
+            footer=ui.div(
+                ui.modal_button("Cancel"),
+                ui.input_action_button("note_unmerge_confirm", "Undo merge", class_="btn-primary"),
+                class_="d-flex gap-2",
+            ),
+            easy_close=True,
+        ))
+
+    @reactive.effect
+    @reactive.event(input.note_unmerge_confirm)
+    def unmerge():
+        note = notes_unmerging()
+        ui.modal_remove()
+        notes_unmerging.set(None)
+        if note is None:
+            return
+        ok, result = api.note_request("POST", f"/{note['id']}/unmerge")
+        if ok:
+            notes_message.set((True, f"Merge undone: {len(result['restored'])} notes are back."))
+        else:
+            notes_message.set((False, f"Not undone: {result}"))
+        notes_changed()
 
     @output
     @render.ui
@@ -3762,7 +4152,11 @@ def server(input: Inputs, output: Outputs, session: Session):
             return ui.p("API not reachable", class_="text-danger")
         if not notes:
             return ui.p("No notes here. Record one with: dictate record", class_="text-muted")
-        return ui.div(*[note_card(note) for note in notes])
+        # The ticks are read without depending on them: ticking does not redraw the list, and a
+        # redraw (every minute) keeps them
+        with reactive.isolate():
+            picked = notes_selection()
+        return ui.div(*[note_card(note, int(note["id"]) in picked) for note in notes])
 
     # Sleep tab
 

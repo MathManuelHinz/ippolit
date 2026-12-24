@@ -142,8 +142,26 @@ class NotesSettings(BaseSettings):
     """Dictated notes (sent by the dictate tool) shown in the Notes tab."""
 
     url: str = Field(default="sqlite:///./notes.db", description="Notes database URL, kept separate from the main database")
+    inbox: str = Field(default="./voice_inbox",
+                       description="Folder for voice recordings uploaded from the website (e.g. the phone); "
+                                   "the dictate tool on the PC picks them up, see voice/README.md there")
+    max_audio_mb: int = Field(default=200, description="Largest recording the upload accepts")
 
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_NOTES_", env_file=".env", extra="ignore")
+
+
+class LlmSettings(BaseSettings):
+    """The local language model (llama-server router of the local-llm-agent folder), used to
+    write the summary when notes are merged. ippolit runs in the host network, so 127.0.0.1 is
+    the PC itself."""
+
+    url: str = Field(default="http://127.0.0.1:8080", description="Address of the model server (OpenAI-style API)")
+    model: str = Field(default="mistral5-nano",
+                       description="Model to ask when none is loaded; a loaded model is always used first, "
+                                   "so nothing that runs is swapped out")
+    timeout_s: int = Field(default=1800, description="How long a merge may wait for the model (loading included)")
+
+    model_config = SettingsConfigDict(env_prefix="IPPOLIT_LLM_", env_file=".env", extra="ignore")
 
 
 class CalendarSettings(BaseSettings):
@@ -281,6 +299,7 @@ class Settings(BaseSettings):
     bambu: BambuSettings = Field(default_factory=BambuSettings)
     mova: MovaSettings = Field(default_factory=MovaSettings)
     notes: NotesSettings = Field(default_factory=NotesSettings)
+    llm: LlmSettings = Field(default_factory=LlmSettings)
     zigbee: ZigbeeSettings = Field(default_factory=ZigbeeSettings)
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     tasks: TasksSettings = Field(default_factory=TasksSettings)
