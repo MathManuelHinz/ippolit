@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .. import logsetup
 from ..config import settings
 from ..database import (
     car_db_manager, db_manager, kovaaks_db_manager, laundry_db_manager, printer_db_manager, vacuum_db_manager, notes_db_manager, tasks_db_manager, food_db_manager, symptoms_db_manager, timeseries_db_manager,
@@ -62,8 +63,9 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """Create and configure the FastAPI application."""
 
-    # Messages of ippolit's own modules (uvicorn only sets up its own loggers)
-    logging.basicConfig(level=settings.app.log_level, format="%(levelname)s:     [%(name)s] %(message)s")
+    # Messages of ippolit's own modules (uvicorn only sets up its own loggers);
+    # INFO/WARNING to stdout, ERROR to stderr, so the journal marks only real errors
+    logsetup.setup(settings.app.log_level, "%(levelname)s:     [%(name)s] %(message)s")
 
     app = FastAPI(
         title=settings.api.title,

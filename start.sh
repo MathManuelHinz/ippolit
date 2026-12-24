@@ -16,7 +16,8 @@ API_PID=$!
 ) &
 LOOP_PID=$!
 
-shiny run --host 0.0.0.0 --port 8050 shiny_app.py &
+# Website: like `shiny run --host 0.0.0.0 --port 8050 shiny_app.py`, with journal-friendly logging
+python -m ippolit.web &
 SHINY_PID=$!
 
 # As PID 1 of the container, this script has to forward `podman stop` itself

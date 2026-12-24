@@ -435,10 +435,9 @@ class Collector:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=settings.app.log_level,
-        format="%(asctime)s %(levelname)s [airgradient] %(message)s"
-    )
+    # INFO/WARNING to stdout, ERROR to stderr, so the journal marks only real errors
+    from ..logsetup import setup as setup_logging
+    setup_logging(settings.app.log_level, "%(asctime)s %(levelname)s [airgradient] %(message)s")
     collector = Collector()
     signal.signal(signal.SIGTERM, collector.stop)
     signal.signal(signal.SIGINT, collector.stop)

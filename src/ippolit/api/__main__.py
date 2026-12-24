@@ -4,6 +4,7 @@ import sys
 import uvicorn
 
 from ..config import settings
+from ..logsetup import uvicorn_log_config
 from .app import app
 
 
@@ -15,7 +16,8 @@ def main() -> None:
             host=settings.api.host,
             port=settings.api.port,
             reload=settings.api.debug,
-            log_level="info"
+            log_level="info",
+            log_config=uvicorn_log_config(),
         )
     except KeyboardInterrupt:
         print("\nServer stopped by user")
