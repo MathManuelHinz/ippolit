@@ -13,8 +13,14 @@ from .notes import NotesBase, DictatedNote
 from .tasks import TasksBase, Task, Tag, task_tags
 from .food import FoodBase, FoodItem, FoodItemPart, FoodEntry
 from .symptoms import SymptomsBase, SymptomEntry
+from .doors import DoorsBase, DoorSensor, DoorEvent, PresenceSignal, PresenceMark
 
 __all__ = [
+    "DoorsBase",
+    "DoorSensor",
+    "DoorEvent",
+    "PresenceSignal",
+    "PresenceMark",
     "FoodBase",
     "FoodItem",
     "FoodItemPart",

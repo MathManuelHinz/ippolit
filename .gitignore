@@ -74,6 +74,7 @@ notes.db
 tasks.db
 food.db
 symptoms.db
+doors.db
 
 # Flask stuff:
 instance/

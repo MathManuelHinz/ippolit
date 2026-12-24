@@ -22,7 +22,7 @@ import re
 import requests
 #from google_auth_oauthlib.flow import InstalledAppFlow # TODO: Add google health support
 from datetime import date, datetime, time, timedelta, timezone
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 import json
 from pathlib import Path
 
@@ -100,6 +100,9 @@ AIR_UNIT_TITLES = {"ppm": "CO2", "µg/m³": "PM2.5", "°C": "Temperature", "%": 
 # Timeseries that are not about air (chart title: "Air quality" only when none of these is plotted)
 AIR_NOT_AIR = {"heart_rate"}
 AIR_COLORS = {"inside": "steelblue", "outside": "darkorange", "heart_rate": "crimson"}
+# Door sensors in the timeseries chart: one colour per door, open periods shaded in it
+DOOR_COLORS = ["#2ca02c", "#9467bd", "#17becf", "#bcbd22"]
+PRESENCE_COLOR = "#ff7f0e"  # presence signals in the Doors tab: shaded while indoors
 
 # KovaaK's tab: stats files sent to the API per request, and one color per selected
 # scenario (categorical palette in fixed order, so at most this many scenarios at once)
@@ -298,6 +301,56 @@ class DataAPI:
         except Exception as e:
             print(f"Error getting timeseries points for {name}: {e}")
             return None
+
+    def get_door_status(self) -> Optional[Dict[str, Any]]:
+        """Door sensors and their last report; None if the API is not reachable."""
+        try:
+            response = requests.get(f"{self.base_url}/doors/status")
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            print(f"Error getting door status: {e}")
+            return None
+
+    def get_door_events(self, start: Optional[datetime], end: datetime, sensor_id: Optional[int] = None,
+                        limit: Optional[int] = None) -> Optional[List[Dict[str, Any]]]:
+        """Openings and closings between start (None: from the first) and end (aware datetimes),
+        newest first."""
+        try:
+            params = {"start": start.isoformat() if start else None, "end": end.isoformat(), "days": 0,
+                      "sensor_id": sensor_id, "limit": limit}
+            response = requests.get(f"{self.base_url}/doors/events",
+                                    params={k: v for k, v in params.items() if v is not None})
+            response.raise_for_status()
+            return response.json()["events"]
+        except Exception as e:
+            print(f"Error getting door events: {e}")
+            return None
+
+    def get_presence(self, start: Optional[datetime] = None, end: Optional[datetime] = None) -> Optional[List[Dict[str, Any]]]:
+        """Presence signals (e.g. "Manuel indoors"); with start/end also their changes in that range."""
+        try:
+            params = {k: v.isoformat() for k, v in (("start", start), ("end", end)) if v is not None}
+            response = requests.get(f"{self.base_url}/doors/presence", params=params)
+            response.raise_for_status()
+            return response.json()["signals"]
+        except Exception as e:
+            print(f"Error getting presence: {e}")
+            return None
+
+    def door_request(self, method: str, path: str, body: Dict[str, Any]) -> tuple:
+        """PUT/POST below /doors; (ok, result or error text)."""
+        try:
+            response = requests.request(method, f"{self.base_url}/doors/{path}", json=body, timeout=10)
+            if response.status_code >= 400:
+                try:
+                    return False, str(response.json().get("detail", response.text))
+                except ValueError:
+                    return False, response.text
+            return True, response.json()
+        except Exception as e:
+            print(f"Error in door request {method} {path}: {e}")
+            return False, "API not reachable"
 
     def get_kovaaks_files(self) -> Optional[set]:
         """File names of all imported KovaaK's runs, None if the API is not reachable."""
@@ -566,8 +619,64 @@ def insert_gaps(times: List[datetime], values: List[float], factor: float = 2.5,
     return xs, ys
 
 
-def build_air_chart(selected: List[str], hours: int) -> go.Figure:
-    """Plot the given timeseries over the last `hours`, one subplot per unit."""
+def door_periods(start: datetime, end: datetime) -> Tuple[Dict[str, List[Tuple[datetime, datetime]]],
+                                                         Dict[str, List[Tuple[datetime, bool]]]]:
+    """For each door: its open periods and its changes between start and end (aware UTC), as
+    naive local times. Whether a door was open at the start is its last change before the start
+    (closed if there is none)."""
+    status = api.get_door_status() or {}
+    events = api.get_door_events(start, end)
+    if not events and not status.get("sensors"):
+        return {}, {}
+    lo, hi = _local(start.astimezone(timezone.utc).replace(tzinfo=None).isoformat()), \
+        _local(end.astimezone(timezone.utc).replace(tzinfo=None).isoformat())
+    changes: Dict[str, List[Tuple[datetime, bool]]] = {}
+    for event in reversed(events or []):  # oldest first
+        changes.setdefault(event["door"], []).append((_local(event["at"]), bool(event["is_open"])))
+    periods: Dict[str, List[Tuple[datetime, datetime]]] = {}
+    for sensor in status.get("sensors") or []:
+        door = sensor["name"]
+        own = changes.get(door, [])
+        before = api.get_door_events(None, start, sensor_id=sensor["id"], limit=1) or []
+        opened = lo if before and before[0]["is_open"] else None
+        for at, now_open in own:
+            if now_open and opened is None:
+                opened = at
+            elif not now_open and opened is not None:
+                periods.setdefault(door, []).append((opened, at))
+                opened = None
+        if opened is not None:
+            periods.setdefault(door, []).append((opened, hi))
+    return periods, changes
+
+
+def add_door_marks(fig: go.Figure, start: datetime, end: datetime) -> None:
+    """Shade the periods a door was open and draw a line at each opening (solid) and closing
+    (dotted), across all subplots; hovering the top edge shows the time."""
+    periods, changes = door_periods(start, end)
+    for i, door in enumerate(sorted(set(periods) | set(changes))):
+        color = DOOR_COLORS[i % len(DOOR_COLORS)]
+        for opened, closed in periods.get(door, []):
+            fig.add_vrect(x0=opened, x1=closed, fillcolor=color, opacity=0.12, line_width=0, layer="below")
+        for at, is_open in changes.get(door, []):
+            fig.add_vline(x=at, line=dict(color=color, width=1, dash="solid" if is_open else "dot"), opacity=0.7)
+        # Hover points along the top edge, and the legend entry
+        moments = changes.get(door, [])
+        fig.add_trace(go.Scatter(
+            x=[at for at, _ in moments] or [None], y=[1] * max(1, len(moments)), yaxis="y99", mode="markers",
+            marker=dict(symbol=["triangle-down" if o else "triangle-down-open" for _, o in moments] or None,
+                        color=color, size=9),
+            name=f"{door} open", legendgroup=f"door-{door}",
+            text=[f"{door} {'opened' if o else 'closed'} {at:%a %d.%m. %H:%M:%S}" for at, o in moments],
+            hovertemplate="%{text}<extra></extra>",
+        ))
+    if periods or changes:
+        fig.update_layout(yaxis99=dict(overlaying="y", range=[0, 1.02], visible=False, fixedrange=True))
+
+
+def build_air_chart(selected: List[str], hours: int, doors: bool = True) -> go.Figure:
+    """Plot the given timeseries over the last `hours`, one subplot per unit; with `doors`, the
+    times the doors were open are marked."""
     if not selected:
         return go.Figure().add_annotation(text="Select at least one signal", showarrow=False)
 
@@ -607,6 +716,9 @@ def build_air_chart(selected: List[str], hours: int) -> go.Figure:
                 row=row, col=1,
             )
         fig.update_yaxes(title_text=unit, row=row, col=1)
+
+    if doors:
+        add_door_marks(fig, start, end)
 
     resolution = "full resolution" if bucket == 0 else f"{bucket // 60} min averages" if bucket >= 60 else f"{bucket} s averages"
     plotted = [d["name"] for unit in units for d in by_unit[unit]]
@@ -1264,6 +1376,146 @@ def laundry_table(runs: List[Dict[str, Any]]) -> pd.DataFrame:
         })
     return pd.DataFrame(rows, columns=["Start", "Machine", "Program", "Settings", "Duration",
                                        "Energy (kWh)", "Water (l)", "End"])
+
+
+def _span_text(seconds: Optional[float]) -> str:
+    """A length of time for people: 45 s, 12 min, 3:05 h, 2 d 4 h."""
+    if seconds is None:
+        return ""
+    seconds = max(0, seconds)
+    if seconds < 60:
+        return f"{seconds:.0f} s"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 48 * 60:
+        return f"{minutes // 60}:{minutes % 60:02d} h"
+    return f"{minutes // 1440} d {minutes % 1440 // 60} h"
+
+
+def presence_periods(signal: Dict[str, Any], start: datetime) -> List[Tuple[datetime, datetime]]:
+    """Indoors periods of a presence signal read with start/end, as naive local times."""
+    lo = start.astimezone().replace(tzinfo=None)
+    periods, since = [], lo if signal.get("indoors_at_start") else None
+    for change in signal.get("changes") or []:
+        at = _local(change["at"])
+        if change["indoors"] and since is None:
+            since = at
+        elif not change["indoors"] and since is not None:
+            periods.append((since, at))
+            since = None
+    if since is not None:
+        periods.append((since, datetime.now()))
+    return periods
+
+
+def build_doors_chart(days: int) -> go.Figure:
+    """When each door was open and each presence signal indoors (top), and how long each door
+    was open per day (bottom)."""
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=days)
+    periods, changes = door_periods(start, end)
+    doors = sorted(set(periods) | set(changes))
+    signals = api.get_presence(start, end) or []
+    if not doors and not signals:
+        return go.Figure().add_annotation(
+            text="No door changes in this timeframe. They are recorded while the API runs.", showarrow=False)
+    fig = make_subplots(rows=2, cols=1, vertical_spacing=0.16, row_heights=[0.4, 0.6],
+                        subplot_titles=["When it was open", "Time open per day"])
+    first = start.astimezone().replace(tzinfo=None).date()
+    all_days = [first + timedelta(days=k) for k in range((datetime.now().date() - first).days + 1)]
+    for i, door in enumerate(doors):
+        color = DOOR_COLORS[i % len(DOOR_COLORS)]
+        xs, ys, text = [], [], []
+        hours: Dict[date, float] = {}
+        for opened, closed in periods.get(door, []):
+            xs += [opened, closed, None]
+            ys += [door, door, None]
+            label = f"{door}: open {opened:%a %d.%m. %H:%M} to {closed:%H:%M} ({_span_text((closed - opened).total_seconds())})"
+            text += [label, label, None]
+            moment = opened  # split at midnight, so each day gets its own part
+            while moment < closed:
+                day_end = datetime.combine(moment.date() + timedelta(days=1), datetime.min.time())
+                part_end = min(closed, day_end)
+                hours[moment.date()] = hours.get(moment.date(), 0) + (part_end - moment).total_seconds() / 3600
+                moment = part_end
+        fig.add_trace(go.Scatter(x=xs or [None], y=ys or [door], text=text or [None], mode="lines",
+                                 line=dict(color=color, width=16), name=door, legendgroup=door,
+                                 hovertemplate="%{text}<extra></extra>"),
+                      row=1, col=1)
+        fig.add_trace(go.Bar(x=all_days, y=[round(hours.get(d, 0), 2) for d in all_days], name=door,
+                             legendgroup=door, showlegend=False, marker_color=color,
+                             text=[_span_text(hours[d] * 3600) if hours.get(d) else "" for d in all_days],
+                             textposition="none",
+                             hovertemplate="%{x|%a %d.%m.}: %{text}<extra>" + door + "</extra>"),
+                      row=2, col=1)
+    for signal in signals:
+        xs, ys, text = [], [], []
+        for since, until in presence_periods(signal, start):
+            xs += [since, until, None]
+            ys += [signal["name"], signal["name"], None]
+            label = f"{signal['name']}: {since:%a %d.%m. %H:%M} to {until:%H:%M} ({_span_text((until - since).total_seconds())})"
+            text += [label, label, None]
+        fig.add_trace(go.Scatter(x=xs or [None], y=ys or [signal["name"]], text=text or [None], mode="lines",
+                                 line=dict(color=PRESENCE_COLOR, width=16), name=signal["name"],
+                                 hovertemplate="%{text}<extra></extra>"),
+                      row=1, col=1)
+    fig.update_xaxes(type="date", range=[start.astimezone().replace(tzinfo=None), datetime.now()], row=1, col=1)
+    fig.update_xaxes(tickformat="%d.%m.", row=2, col=1)
+    fig.update_yaxes(title_text="hours", rangemode="tozero", row=2, col=1)
+    fig.update_layout(template="plotly_white", height=520, barmode="group", bargap=0.25,
+                      margin=dict(l=90, r=20, t=40, b=40), legend=dict(orientation="h", y=-0.12))
+    return fig
+
+
+def presence_openings(signal: Dict[str, Any], events: List[Dict[str, Any]]) -> Any:
+    """The openings of a presence signal's door, newest first, each with a checkbox "not leaving"
+    and the state the signal had after it."""
+    after = {c["event_id"]: c["indoors"] for c in signal.get("changes") or [] if c.get("event_id")}
+    first_set = min((c["at"] for c in signal.get("changes") or [] if c["cause"] == "set"), default=None)
+    rows = []
+    for event in events:
+        if event["sensor_id"] != signal["sensor_id"] or not event["is_open"]:
+            continue
+        before_start = signal.get("indoors_at_start") is None and first_set is not None and event["at"] < first_set
+        if event.get("not_leaving"):
+            result = ui.span("not counted", class_="text-muted")
+        elif event["id"] in after:
+            result = ui.span("indoors" if after[event["id"]] else "away",
+                             class_="text-success" if after[event["id"]] else "text-danger")
+        else:
+            result = ui.span("before the start" if before_start else "", class_="text-muted")
+        rows.append(ui.tags.tr(
+            ui.tags.td(_local(event["at"]).strftime("%a %d.%m. %H:%M:%S")),
+            ui.tags.td(_span_text(event.get("open_seconds")) if event.get("open_seconds") is not None else "open"),
+            ui.tags.td(ui.tags.input(
+                type="checkbox", class_="form-check-input", checked=bool(event.get("not_leaving")) or None,
+                onchange="Shiny.setInputValue('door_not_leaving', {value: {id: " + str(event["id"]) +
+                         ", not_leaving: this.checked}, at: Date.now()}, {priority: 'event'})")),
+            ui.tags.td(result),
+        ))
+    if not rows:
+        return ui.p(f"No openings of the {signal['door'].lower()} in this timeframe.", class_="text-muted")
+    return ui.tags.table(
+        ui.tags.thead(ui.tags.tr(ui.tags.th("Opened"), ui.tags.th("Open for"), ui.tags.th("Not leaving"),
+                                 ui.tags.th(f"{signal['name']} after"))),
+        ui.tags.tbody(*rows),
+        class_="table table-sm",
+    )
+
+
+def doors_table(events: List[Dict[str, Any]]) -> pd.DataFrame:
+    """Openings and closings as a table, newest first."""
+    rows = []
+    for event in events:
+        at = _local(event["at"])
+        rows.append({
+            "Time": at.strftime("%a %d.%m. %H:%M:%S"),
+            "Door": event["door"],
+            "Change": ("opened" if event["is_open"] else "closed") + (" (seen late)" if event.get("late") else ""),
+            "Open for": _span_text(event.get("open_seconds")) if event["is_open"] else "",
+        })
+    return pd.DataFrame(rows, columns=["Time", "Door", "Change", "Open for"])
 
 
 def plain_markdown(text: str) -> List[Any]:
@@ -2117,6 +2369,7 @@ app_ui = ui.page_navbar(
                     },
                     selected="24",
                 ),
+                ui.input_checkbox("air_doors", "Mark when doors were open", value=True),
                 ui.hr(),
                 ui.input_action_button("plot_air", "Plot", class_="btn-primary"),
             ),
@@ -2295,6 +2548,38 @@ app_ui = ui.page_navbar(
                 ui.card_header("Print jobs"),
                 output_widget("printer_chart"),
                 ui.output_data_frame("printer_jobs_table"),
+            ),
+            col_widths=[3, 9],
+        ),
+    ),
+    ui.nav_panel(
+        "Doors",
+        ui.layout_columns(
+            ui.card(
+                ui.card_header("Doors"),
+                ui.output_ui("doors_status"),
+                ui.hr(),
+                ui.input_select(
+                    "doors_timeframe", "Timeframe:",
+                    choices={"1": "Last 24 hours", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 90 days",
+                             "365": "Last year"},
+                    selected="7",
+                ),
+                ui.p(
+                    "Zigbee contact sensors, read from Zigbee2MQTT while the API runs. A sensor only says open or "
+                    "closed: a tilted door counts as open. \u201cSeen late\u201d: learned after a restart, the time "
+                    "is when the sensor last reported. Pair or rename sensors at http://localhost:8081 on the PC; "
+                    "renaming keeps the history. The open times are also marked in the Timeseries tab.",
+                    class_="text-muted small",
+                ),
+            ),
+            ui.div(
+                ui.card(
+                    ui.card_header("Openings"),
+                    output_widget("doors_chart"),
+                    ui.output_data_frame("doors_table_out"),
+                ),
+                ui.output_ui("presence_cards"),
             ),
             col_widths=[3, 9],
         ),
@@ -3022,7 +3307,7 @@ def server(input: Inputs, output: Outputs, session: Session):
     @reactive.event(input.plot_air)
     def air_chart():
         """Plot the selected timeseries, one subplot per unit."""
-        return build_air_chart(list(input.air_series() or []), int(input.air_timeframe()))
+        return build_air_chart(list(input.air_series() or []), int(input.air_timeframe()), bool(input.air_doors()))
 
     kovaaks_message = reactive.value("")
     kovaaks_version = reactive.value(0)  # increased after each import, reloads the scenario list
@@ -3247,6 +3532,150 @@ def server(input: Inputs, output: Outputs, session: Session):
     @render.data_frame
     def printer_jobs_table():
         return render.DataGrid(printer_table(printer_jobs() or []), width="100%")
+
+    # Doors tab
+
+    @output
+    @render.ui
+    def doors_status():
+        """Each sensor's state, battery and signal, and the link to Zigbee2MQTT."""
+        reactive.invalidate_later(60)  # for "last heard ... ago"; a change redraws it at once
+        doors_newest()
+        data = api.get_door_status()
+        if data is None:
+            return ui.p("API not reachable", class_="text-danger")
+        if not data.get("configured"):
+            return ui.p("Door sensors are switched off (IPPOLIT_ZIGBEE_ENABLED)", class_="text-muted")
+        blocks = []
+        if not data.get("connected"):
+            blocks.append(ui.p("Not connected to the MQTT broker (is mosquitto.service running?)", class_="text-danger"))
+        elif data.get("bridge") != "online":
+            blocks.append(ui.p(f"Zigbee2MQTT is {data.get('bridge') or 'not reporting'} "
+                               "(is zigbee2mqtt.service running and the dongle plugged in?)", class_="text-danger"))
+        if data.get("permit_join"):
+            until = _local(data["permit_join_end"]) if data.get("permit_join_end") else None
+            blocks.append(ui.p("New devices may join" + (f" until {until:%H:%M}" if until else ""), class_="text-success small"))
+        now = datetime.now()
+        for sensor in data.get("sensors") or []:
+            since = _local(sensor.get("since"))
+            seen = _local(sensor.get("last_seen_at"))
+            if sensor.get("is_open") is None:
+                state, color = "unknown", "text-muted"
+            else:
+                state, color = ("Open", "text-danger") if sensor["is_open"] else ("Closed", "text-success")
+            details = [x for x in [
+                f"{sensor['battery']} % battery" if sensor.get("battery") is not None else None,
+                f"signal {sensor['linkquality']}/255" if sensor.get("linkquality") is not None else None,
+                f"last heard {_span_text((now - seen).total_seconds())} ago" if seen else None,
+            ] if x]
+            warnings = [x for x in [
+                "cover open (tamper)" if sensor.get("tamper") else None,
+                "battery low" if sensor.get("battery") is not None and sensor["battery"] <= 20 else None,
+                "no report for over a day" if seen and now - seen > timedelta(hours=26) else None,
+            ] if x]
+            blocks.append(ui.div(
+                ui.tags.strong(sensor["name"]),
+                ui.div(ui.span(state, class_=f"{color} fw-bold"),
+                       ui.span(f" since {since:%a %d.%m. %H:%M} ({_span_text((now - since).total_seconds())})" if since else "")),
+                ui.div(" · ".join(details), class_="small text-muted") if details else None,
+                ui.div(", ".join(warnings), class_="small text-warning") if warnings else None,
+                class_="mb-3",
+            ))
+        if not data.get("sensors"):
+            blocks.append(ui.p("No door sensor yet: pair one at http://localhost:8081 (Permit join).", class_="text-muted"))
+        return ui.div(*blocks)
+
+    doors_version = reactive.value(0)  # increased after a mark or a state set by hand
+    doors_message = reactive.value("")
+
+    def _doors_fingerprint():
+        """The newest door change: the tab is only redrawn when it is a new one."""
+        newest = api.get_door_events(None, datetime.now(timezone.utc) + timedelta(minutes=1), limit=1)
+        return None if newest is None else [(e["id"], e["at"]) for e in newest]
+
+    @reactive.poll(_doors_fingerprint, 10)
+    def doors_newest():
+        return _doors_fingerprint()
+
+    @reactive.calc
+    def doors_events():
+        """Changes of the chosen timeframe; reloaded when there is a new one, or after a mark."""
+        doors_newest()
+        doors_version()
+        end = datetime.now(timezone.utc)
+        return api.get_door_events(end - timedelta(days=int(input.doors_timeframe())), end)
+
+    @reactive.calc
+    def presence_signals():
+        doors_events()
+        end = datetime.now(timezone.utc)
+        return api.get_presence(end - timedelta(days=int(input.doors_timeframe())), end)
+
+    @output
+    @render.ui
+    def presence_cards():
+        """Per presence signal: its state, buttons to set it, and the openings to mark."""
+        signals = presence_signals()
+        if signals is None:
+            return ui.p("API not reachable", class_="text-danger")
+        events = doors_events() or []
+        now = datetime.now()
+        cards = []
+        for signal in signals:
+            since = _local(signal.get("since"))
+            if signal.get("indoors") is None:
+                state = ui.span("unknown", class_="text-muted fw-bold")
+            else:
+                state = ui.span("indoors" if signal["indoors"] else "away",
+                                class_=("text-success" if signal["indoors"] else "text-danger") + " fw-bold")
+            how = {"set": "set by hand", "door": f"{signal['door'].lower()} opened"}.get(signal.get("cause"), "")
+            cards.append(ui.card(
+                ui.card_header(f"{signal['name']} (from the {signal['door'].lower()})"),
+                ui.div(
+                    state,
+                    ui.span(f" since {since:%a %d.%m. %H:%M}, {how}" if since else ""),
+                    ui.span(" ", class_="ms-3"),
+                    ui.tags.button("Indoors now", class_="btn btn-sm btn-outline-success ms-2",
+                                   onclick=click_js("presence_set", {"id": signal["id"], "indoors": True})),
+                    ui.tags.button("Away now", class_="btn btn-sm btn-outline-danger ms-2",
+                                   onclick=click_js("presence_set", {"id": signal["id"], "indoors": False})),
+                    class_="mb-2",
+                ),
+                ui.p("Every opening of the " + signal["door"].lower() + " flips it (leaving, coming back). Tick "
+                     "\u201cNot leaving\u201d for an opening where nobody left or came in, and it is skipped. "
+                     "\u201cIndoors now\u201d / \u201cAway now\u201d put it right if it is wrong; openings "
+                     "after that flip it again.", class_="text-muted small"),
+                ui.p(doors_message(), class_="small text-danger") if doors_message() else None,
+                presence_openings(signal, events),
+            ))
+        return ui.div(*cards)
+
+    @reactive.effect
+    @reactive.event(input.door_not_leaving)
+    def _mark_door_event():
+        data = input.door_not_leaving()["value"]
+        ok, result = api.door_request("PUT", f"events/{int(data['id'])}", {"not_leaving": bool(data["not_leaving"])})
+        doors_message.set("" if ok else f"Not saved: {result}")
+        doors_version.set(doors_version() + 1)
+
+    @reactive.effect
+    @reactive.event(input.presence_set)
+    def _set_presence():
+        data = input.presence_set()["value"]
+        ok, result = api.door_request("POST", f"presence/{int(data['id'])}/set", {"indoors": bool(data["indoors"])})
+        doors_message.set("" if ok else f"Not saved: {result}")
+        doors_version.set(doors_version() + 1)
+
+    @output
+    @render_widget
+    def doors_chart():
+        doors_events()  # redrawn with the table
+        return build_doors_chart(int(input.doors_timeframe()))
+
+    @output
+    @render.data_frame
+    def doors_table_out():
+        return render.DataGrid(doors_table(doors_events() or []), width="100%")
 
     # Vacuum tab
 

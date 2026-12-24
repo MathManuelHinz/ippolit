@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, event, inspect, text, Engine, MetaData
 from sqlalchemy.orm import sessionmaker, Session
 
 from ..config import settings
-from ..models import Base, CarBase, FoodBase, KovaaksBase, LaundryBase, NotesBase, PrinterBase, SymptomsBase, TasksBase, TimeseriesBase, VacuumBase
+from ..models import Base, CarBase, DoorsBase, FoodBase, KovaaksBase, LaundryBase, NotesBase, PrinterBase, SymptomsBase, TasksBase, TimeseriesBase, VacuumBase
 
 
 class DatabaseManager:
@@ -165,6 +165,12 @@ food_db_manager = DatabaseManager(
 symptoms_db_manager = DatabaseManager(
     settings.symptoms.url,
     metadata=SymptomsBase.metadata,
+)
+
+# Separate database for the door sensors (Zigbee2MQTT)
+doors_db_manager = DatabaseManager(
+    settings.zigbee.url,
+    metadata=DoorsBase.metadata,
 )
 
 # Convenience functions

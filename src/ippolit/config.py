@@ -146,6 +146,36 @@ class NotesSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_NOTES_", env_file=".env", extra="ignore")
 
 
+class CalendarSettings(BaseSettings):
+    """Google Calendar, read-only through the calendar's secret iCal address."""
+
+    config_file: Path = Field(
+        default=Path.home() / ".config" / "ippolit" / "gcal.json",
+        description='Holds {"address": "<secret iCal address>"}; whoever has the address can read the calendar'
+    )
+    cache_file: Path = Field(
+        default=Path("./calendar.ics"),
+        description="Last fetched copy of the calendar, so it still answers when Google is unreachable"
+    )
+    interval_min: int = Field(default=15, description="Minutes between fetches")
+    stale_min: int = Field(default=90, description="The copy counts as out of date after this many minutes")
+
+    model_config = SettingsConfigDict(env_prefix="IPPOLIT_CALENDAR_", env_file=".env", extra="ignore")
+
+
+class ZigbeeSettings(BaseSettings):
+    """Door sensors (Zigbee contact sensors), read from Zigbee2MQTT through the MQTT broker on
+    this PC. Both run in their own podman containers, see zigbee/README.md."""
+
+    url: str = Field(default="sqlite:///./doors.db", description="Door database URL, kept separate from the main database")
+    mqtt_host: str = Field(default="127.0.0.1", description="MQTT broker that Zigbee2MQTT publishes to")
+    mqtt_port: int = Field(default=1883)
+    base_topic: str = Field(default="zigbee2mqtt", description="Zigbee2MQTT's mqtt.base_topic")
+    enabled: bool = Field(default=True, description="Follow the broker while the API runs")
+
+    model_config = SettingsConfigDict(env_prefix="IPPOLIT_ZIGBEE_", env_file=".env", extra="ignore")
+
+
 class FoodSettings(BaseSettings):
     """Food log (what was eaten, from a list of foods or free text) shown in the Food tab."""
 
@@ -207,23 +237,6 @@ class TrmnlSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_TRMNL_", env_file=".env", extra="ignore")
 
 
-class CalendarSettings(BaseSettings):
-    """Google Calendar, read-only through the calendar's secret iCal address."""
-
-    config_file: Path = Field(
-        default=Path.home() / ".config" / "ippolit" / "gcal.json",
-        description='Holds {"address": "<secret iCal address>"}; whoever has the address can read the calendar'
-    )
-    cache_file: Path = Field(
-        default=Path("./calendar.ics"),
-        description="Last fetched copy of the calendar, so it still answers when Google is unreachable"
-    )
-    interval_min: int = Field(default=15, description="Minutes between fetches")
-    stale_min: int = Field(default=90, description="The copy counts as out of date after this many minutes")
-
-    model_config = SettingsConfigDict(env_prefix="IPPOLIT_CALENDAR_", env_file=".env", extra="ignore")
-
-
 class APISettings(BaseSettings):
     """API server configuration settings."""
     
@@ -268,12 +281,13 @@ class Settings(BaseSettings):
     bambu: BambuSettings = Field(default_factory=BambuSettings)
     mova: MovaSettings = Field(default_factory=MovaSettings)
     notes: NotesSettings = Field(default_factory=NotesSettings)
+    zigbee: ZigbeeSettings = Field(default_factory=ZigbeeSettings)
+    calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     tasks: TasksSettings = Field(default_factory=TasksSettings)
     food: FoodSettings = Field(default_factory=FoodSettings)
     symptoms: SymptomsSettings = Field(default_factory=SymptomsSettings)
     google: GoogleHealthSettings = Field(default_factory=GoogleHealthSettings)
     trmnl: TrmnlSettings = Field(default_factory=TrmnlSettings)
-    calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     api: APISettings = Field(default_factory=APISettings)
     app: AppSettings = Field(default_factory=AppSettings)
 

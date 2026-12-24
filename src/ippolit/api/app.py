@@ -12,14 +12,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from .. import logsetup
 from ..config import settings
 from ..database import (
-    car_db_manager, db_manager, kovaaks_db_manager, laundry_db_manager, printer_db_manager, vacuum_db_manager, notes_db_manager, tasks_db_manager, food_db_manager, symptoms_db_manager, timeseries_db_manager,
+    car_db_manager, db_manager, kovaaks_db_manager, laundry_db_manager, printer_db_manager, vacuum_db_manager, notes_db_manager, tasks_db_manager, food_db_manager, symptoms_db_manager, timeseries_db_manager, doors_db_manager,
 )
 from ..services import DailyLayoutService, FoodService, KovaaksService, TaskService
 from ..services.zero_fill_service import ZeroFillService
 from ..utils import get_current_date
 from .. import trmnl
-from ..collectors import bambu, gcal, miele, mova, pleos
-from .routes import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine, calendar
+from ..collectors import bambu, gcal, miele, mova, pleos, zigbee
+from .routes import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine, doors, calendar
 
 
 logger = logging.getLogger(__name__)
@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=miele.run_local_forever, name="laundry-local", daemon=True).start()
     threading.Thread(target=bambu.run_forever, name="printer", daemon=True).start()
     threading.Thread(target=mova.run_forever, name="vacuum", daemon=True).start()
+    threading.Thread(target=zigbee.run_forever, name="doors", daemon=True).start()
     threading.Thread(target=gcal.run_forever, name="calendar", daemon=True).start()
     yield
 
@@ -104,6 +105,7 @@ def create_app() -> FastAPI:
     app.include_router(food.router, prefix="/api/v1")
     app.include_router(symptoms.router, prefix="/api/v1")
     app.include_router(caffeine.router, prefix="/api/v1")
+    app.include_router(doors.router, prefix="/api/v1")
     app.include_router(calendar.router, prefix="/api/v1")
     # The TRMNL firmware expects /api/setup, /api/display and /api/log at the root
     app.include_router(trmnl.router)
@@ -117,6 +119,8 @@ def create_app() -> FastAPI:
         logger.info("Laundry: added %s", ", ".join(laundry_added))
     printer_db_manager.create_tables()
     printer_db_manager.add_missing_columns()
+    doors_db_manager.create_tables()
+    doors_db_manager.add_missing_columns()
     vacuum_db_manager.create_tables()
     vacuum_db_manager.add_missing_columns()
     notes_db_manager.create_tables()

@@ -462,6 +462,39 @@ what it does right now, so jobs are recorded live while the API runs.
   memory, so a cancelled job may show as `failed`; and models that only send
   changes (P1, A1) are handled but were never tried, only the P2S.
 
+## Doors (Zigbee contact sensors)
+
+Door sensors (SONOFF SNZB-04P) talk Zigbee to a USB dongle (SONOFF Dongle Plus MG24).
+Zigbee2MQTT turns their messages into MQTT, and a thread of the API
+(`src/ippolit/collectors/zigbee.py`) follows the broker on `127.0.0.1:1883`. It records every
+opening and closing, plus each sensor's battery and signal, in `doors.db`. The broker and
+Zigbee2MQTT run in podman containers of their own; their setup is in [zigbee/README.md](zigbee/README.md).
+
+- `contact: true` from a sensor means closed (the magnet is near). A tilted door counts as open.
+- Zigbee2MQTT keeps the last message of each device in the broker (`retain`). After a restart,
+  ippolit therefore learns the current state of every door at once. A change it only learns that
+  way is marked **seen late**: its time is when the sensor last spoke, and changes in between are
+  missed.
+- Sensors are kept by their IEEE address. Renaming one in Zigbee2MQTT keeps its history.
+- Website: the **Doors** tab shows each door's state, battery and signal, when it was open, the
+  time open per day, and every change. The **Timeseries** tab shades the times a door was open and
+  draws a line at each change (checkbox "Mark when doors were open").
+- API: `GET /api/v1/doors/status`, and `GET /api/v1/doors/events?days=7` (or
+  `start`/`end`/`door`/`sensor_id`/`limit`). Times are in UTC. An opening carries `open_seconds`.
+- Settings: `IPPOLIT_ZIGBEE_URL` (default `sqlite:///./doors.db`), `IPPOLIT_ZIGBEE_MQTT_HOST`,
+  `IPPOLIT_ZIGBEE_MQTT_PORT`, `IPPOLIT_ZIGBEE_BASE_TOPIC`, and `IPPOLIT_ZIGBEE_ENABLED`.
+- **Presence signals** such as "Manuel indoors" are worked out from one door (here the front
+  door; the loggia door never changes it). A signal starts at a state set by hand. Each opening of
+  its door flips it, at the moment of the opening, except openings marked **not leaving**. The
+  Doors tab lists the openings with a checkbox for that mark, and has buttons "Indoors now" and
+  "Away now" to put a wrong state right; later openings flip it from there. API:
+  `GET /api/v1/doors/presence[?start&end]`, `POST /api/v1/doors/presence` (create),
+  `POST /api/v1/doors/presence/{id}/set`, and `PUT /api/v1/doors/events/{id}`
+  (`{"not_leaving": true}`). The logic is in `services/presence.py`.
+- Watch the raw messages with `python -m ippolit.collectors.zigbee watch`. Let a new sensor join
+  for about 4 minutes with `python -m ippolit.collectors.zigbee pair`, or use "Permit join" on
+  http://localhost:8081.
+
 ## Google Calendar (read-only, secret iCal address)
 
 ippolit keeps a copy of one Google Calendar so the local assistant can answer "what's on
