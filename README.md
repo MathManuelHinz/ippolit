@@ -462,6 +462,30 @@ what it does right now, so jobs are recorded live while the API runs.
   memory, so a cancelled job may show as `failed`; and models that only send
   changes (P1, A1) are handled but were never tried, only the P2S.
 
+## Google Calendar (read-only, secret iCal address)
+
+ippolit keeps a copy of one Google Calendar so the local assistant can answer "what's on
+tomorrow?" and the morning briefing can list the day's appointments. It only reads: nothing
+can be added, moved or deleted from here.
+
+Setup: Google Calendar > Settings > the calendar > *Integrate calendar* > *Secret address in iCal
+format*. Put it in `~/.config/ippolit/gcal.json` as `{"address": "https://calendar.google.com/..."}`
+(mode 600; `.env` points the container at it with `IPPOLIT_CALENDAR_CONFIG_FILE`). Anyone with the
+address can read the calendar: it is never logged or returned by the API, and errors name only what
+went wrong. If it leaks, reset it in the same place in Google Calendar and put the new one in the file.
+
+- The calendar is fetched at start and every 15 minutes (`IPPOLIT_CALENDAR_INTERVAL_MIN`); the copy is
+  kept in `./calendar.ics` (not in git), so the API still answers from the last copy while Google
+  cannot be reached. After 90 minutes without a fetch the copy counts as out of date (`stale`).
+- Repeating events are expanded; cancelled events and cancelled or moved repetitions are handled.
+  Times are local; all-day events have `first_day`/`last_day` (included). Google's video call block
+  is removed from descriptions.
+- `GET /api/v1/calendar/events?start=&end=&q=` (local days, end included, default today + 6 days,
+  at most 400 days; `q` searches title, place and description), `GET /api/v1/calendar/status`,
+  `POST /api/v1/calendar/refresh` (fetch now; skipped if the last try was under 30 s ago).
+- Try it by hand: `python -m ippolit.collectors.gcal` fetches once and lists the next 7 days.
+- The assistant: `tools/ippolit calendar [RANGE] [--find TEXT] [--refresh]`.
+
 ## Laundry (Miele 3rd Party API)
 
 `src/ippolit/collectors/miele.py` follows the Miele washer and dryer through the

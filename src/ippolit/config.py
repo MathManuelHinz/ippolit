@@ -207,6 +207,23 @@ class TrmnlSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_TRMNL_", env_file=".env", extra="ignore")
 
 
+class CalendarSettings(BaseSettings):
+    """Google Calendar, read-only through the calendar's secret iCal address."""
+
+    config_file: Path = Field(
+        default=Path.home() / ".config" / "ippolit" / "gcal.json",
+        description='Holds {"address": "<secret iCal address>"}; whoever has the address can read the calendar'
+    )
+    cache_file: Path = Field(
+        default=Path("./calendar.ics"),
+        description="Last fetched copy of the calendar, so it still answers when Google is unreachable"
+    )
+    interval_min: int = Field(default=15, description="Minutes between fetches")
+    stale_min: int = Field(default=90, description="The copy counts as out of date after this many minutes")
+
+    model_config = SettingsConfigDict(env_prefix="IPPOLIT_CALENDAR_", env_file=".env", extra="ignore")
+
+
 class APISettings(BaseSettings):
     """API server configuration settings."""
     
@@ -256,6 +273,7 @@ class Settings(BaseSettings):
     symptoms: SymptomsSettings = Field(default_factory=SymptomsSettings)
     google: GoogleHealthSettings = Field(default_factory=GoogleHealthSettings)
     trmnl: TrmnlSettings = Field(default_factory=TrmnlSettings)
+    calendar: CalendarSettings = Field(default_factory=CalendarSettings)
     api: APISettings = Field(default_factory=APISettings)
     app: AppSettings = Field(default_factory=AppSettings)
 

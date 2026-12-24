@@ -1,5 +1,5 @@
 # API routes package
 
-from . import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine
+from . import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine, calendar
 
-__all__ = ["data_types", "entries", "daily", "shiny_export", "quick", "timeseries", "kovaaks", "laundry", "printer", "vacuum", "notes", "tasks", "car", "food", "symptoms", "caffeine"]
+__all__ = ["data_types", "entries", "daily", "shiny_export", "quick", "timeseries", "kovaaks", "laundry", "printer", "vacuum", "notes", "tasks", "car", "food", "symptoms", "caffeine", "calendar"]

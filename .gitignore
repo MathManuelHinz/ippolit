@@ -234,3 +234,6 @@ token.json
 keys.json
 Codelab.http
 client_secret*.json
+
+# Google Calendar copy (private events)
+calendar.ics

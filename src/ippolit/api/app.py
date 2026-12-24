@@ -17,8 +17,8 @@ from ..services import DailyLayoutService, FoodService, KovaaksService, TaskServ
 from ..services.zero_fill_service import ZeroFillService
 from ..utils import get_current_date
 from .. import trmnl
-from ..collectors import bambu, miele, mova, pleos
-from .routes import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine
+from ..collectors import bambu, gcal, miele, mova, pleos
+from .routes import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine, calendar
 
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=miele.run_local_forever, name="laundry-local", daemon=True).start()
     threading.Thread(target=bambu.run_forever, name="printer", daemon=True).start()
     threading.Thread(target=mova.run_forever, name="vacuum", daemon=True).start()
+    threading.Thread(target=gcal.run_forever, name="calendar", daemon=True).start()
     yield
 
 
@@ -101,6 +102,7 @@ def create_app() -> FastAPI:
     app.include_router(food.router, prefix="/api/v1")
     app.include_router(symptoms.router, prefix="/api/v1")
     app.include_router(caffeine.router, prefix="/api/v1")
+    app.include_router(calendar.router, prefix="/api/v1")
     # The TRMNL firmware expects /api/setup, /api/display and /api/log at the root
     app.include_router(trmnl.router)
 
