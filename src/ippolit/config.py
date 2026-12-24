@@ -65,6 +65,9 @@ class KovaaksSettings(BaseSettings):
         default="sqlite:///./kovaaks.db",
         description="KovaaK's database URL, kept separate from the main database"
     )
+    weekly_budget_min: int = Field(default=75, description="Minutes of practice planned per week (a ceiling as "
+                                                         "much as a target), shown against the minutes played")
+    session_gap_min: int = Field(default=10, description="A longer break between runs starts a new sitting")
 
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_KOVAAKS_", env_file=".env", extra="ignore")
 

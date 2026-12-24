@@ -5,16 +5,17 @@ from __future__ import annotations
 import csv
 import io
 import re
+import statistics
 import zlib
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Dict, List, Optional, Set
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..models import DataKind, KovaaksRun
+from ..models import DataKind, KovaaksGoal, KovaaksRun
 from .entry_service import EntryService, ScalarEntryService
 
 # e.g. "1wall6targets TE - Challenge - 2026.11.14-18.30.45 Stats.csv"
@@ -98,6 +99,18 @@ BENCHMARK_KINDS = {
 _BENCHMARK_BY_NAME = {name.strip().lower(): (category, sub) for category, sub, name, _ in BENCHMARK}
 # "Recent form": runs of this many days, in % of the best score
 RECENT_DAYS = 7
+# A day of a scenario is judged by the middle (median) of its first this many runs: single runs
+# vary a lot and the best run is partly luck; the first runs are the ones played fresh
+DAY_RUNS = 3
+# A run longer than this is no real run (a clock change, a paused game left open)
+MAX_RUN = timedelta(hours=1)
+# Length assumed for a run whose file has no start time (most challenges take 60 s)
+DEFAULT_RUN = timedelta(seconds=60)
+
+
+def day_of(moment: datetime) -> date:
+    """The day a run counts for: days start at 04:00, as everywhere in ippolit."""
+    return (moment - DAY_START).date()
 
 
 def benchmark_entry(scenario: Optional[str]) -> Optional[tuple]:
@@ -134,6 +147,8 @@ class ParsedRun:
     score: Optional[float] = None
     accuracy: Optional[float] = None
     kind: Optional[str] = None  # "tracking" or "flick"
+    kills: Optional[int] = None
+    started_at: Optional[datetime] = None
 
 
 def _float(text: Optional[str]) -> Optional[float]:
@@ -141,6 +156,28 @@ def _float(text: Optional[str]) -> Optional[float]:
         return float(text) if text is not None else None
     except ValueError:
         return None
+
+
+def _start(text: Optional[str], end: Optional[datetime]) -> Optional[datetime]:
+    """The start of a run from its "Challenge Start:" time of day and its end (the file name's
+    time); a run that began before midnight began the day before."""
+    if not text or end is None:
+        return None
+    try:
+        clock = datetime.strptime(text.strip().split(".")[0], "%H:%M:%S").time()
+    except ValueError:
+        return None
+    start = datetime.combine(end.date(), clock)
+    if start > end:
+        start -= timedelta(days=1)
+    return start if end - start <= MAX_RUN else None
+
+
+def run_length(run: KovaaksRun) -> timedelta:
+    """How long a run took (DEFAULT_RUN if the file did not say)."""
+    if run.started_at and run.played_at and timedelta(0) <= run.played_at - run.started_at <= MAX_RUN:
+        return run.played_at - run.started_at
+    return DEFAULT_RUN
 
 
 def parse_run(file_name: str, content: bytes) -> ParsedRun:
@@ -178,6 +215,9 @@ def parse_run(file_name: str, content: bytes) -> ParsedRun:
 
     run.scenario = summary.get("Scenario") or run.scenario
     run.score = _float(summary.get("Score"))
+    kills_value = _float(summary.get("Kills"))
+    run.kills = int(kills_value) if kills_value is not None else None
+    run.started_at = _start(summary.get("Challenge Start"), run.played_at)
     if shots > 0:
         run.accuracy = hits / shots
         # Pure tracking scenarios (e.g. Smoothbot) have no kills at all
@@ -211,6 +251,8 @@ class KovaaksService:
             score=parsed.score,
             accuracy=parsed.accuracy,
             kind=parsed.kind,
+            kills=parsed.kills,
+            started_at=parsed.started_at,
             raw=zlib.compress(content, 9),
         )
         self.db.add(run)
@@ -224,6 +266,7 @@ class KovaaksService:
             parsed = parse_run(run.file_name, zlib.decompress(run.raw))
             run.scenario, run.played_at = parsed.scenario, parsed.played_at
             run.score, run.accuracy, run.kind = parsed.score, parsed.accuracy, parsed.kind
+            run.kills, run.started_at = parsed.kills, parsed.started_at
         self.db.commit()
         return len(runs)
 
@@ -363,3 +406,116 @@ class KovaaksService:
             .order_by(KovaaksRun.played_at, KovaaksRun.file_name)
             .all()
         )
+
+    # --- coaching: the day measure, goals and practice time --------------------------------------
+
+    def daily(self, scenario: str, since: Optional[date] = None) -> List[dict]:
+        """Per day the middle (median) of the first DAY_RUNS runs of a scenario, for score, accuracy
+        and kills each; complete is False on a day with fewer runs (shown, but not counted)."""
+        by_day: Dict[date, List[KovaaksRun]] = {}
+        for run in self.runs(scenario):
+            if run.played_at is None or run.score is None:
+                continue
+            day = day_of(run.played_at)
+            if since is None or day >= since:
+                by_day.setdefault(day, []).append(run)
+
+        def middle(values: list) -> Optional[float]:
+            values = [v for v in values if v is not None]
+            return statistics.median(values) if values else None
+
+        result = []
+        for day, runs in sorted(by_day.items()):
+            first = runs[:DAY_RUNS]
+            result.append({
+                "day": day, "runs": len(runs), "counted_runs": len(first), "complete": len(first) == DAY_RUNS,
+                "score": middle([r.score for r in first]),
+                "accuracy": middle([r.accuracy for r in first]),
+                "kills": middle([r.kills for r in first]),
+                "best_score": max(r.score for r in runs),
+                "first_at": first[0].played_at, "last_counted_at": first[-1].played_at,
+            })
+        return result
+
+    def goals(self, active_only: bool = False) -> List[KovaaksGoal]:
+        """Goals, the current ones (no end) first, then by start, newest first."""
+        query = self.db.query(KovaaksGoal)
+        if active_only:
+            query = query.filter(KovaaksGoal.ended_on.is_(None))
+        goals = query.all()
+        goals.sort(key=lambda g: (g.ended_on is not None, -(g.started_on.toordinal()), -g.id))
+        return goals
+
+    def goal_status(self, goal: KovaaksGoal, today: Optional[date] = None) -> dict:
+        """Baseline, the latest day since the start, and whether the targets are met on the latest
+        complete day (each target, and all together)."""
+        today = today or day_of(datetime.now())
+        days = self.daily(goal.scenario)
+        before = [d for d in days if d["day"] < goal.started_on and d["complete"]][-DAY_RUNS:]
+        since = [d for d in days if d["day"] >= goal.started_on and (goal.ended_on is None or d["day"] <= goal.ended_on)]
+
+        def measured(key: str) -> Optional[float]:
+            values = [d[key] for d in before if d[key] is not None]
+            return statistics.median(values) if values else None
+
+        baseline, source = {}, {}
+        for key in ("score", "accuracy", "kills"):
+            given = getattr(goal, f"baseline_{key}")
+            baseline[key], source[key] = (given, "given") if given is not None else (measured(key), "measured")
+        latest = since[-1] if since else None
+        judged = next((d for d in reversed(since) if d["complete"]), None)
+        met = {}
+        if judged:
+            if goal.target_score is not None and judged["score"] is not None:
+                met["score"] = judged["score"] >= goal.target_score
+            if goal.target_accuracy is not None and judged["accuracy"] is not None:
+                met["accuracy"] = judged["accuracy"] >= goal.target_accuracy
+            if goal.target_kills is not None and judged["kills"] is not None:
+                met["kills"] = judged["kills"] >= goal.target_kills
+        targets = sum(t is not None for t in (goal.target_score, goal.target_accuracy, goal.target_kills))
+        end = goal.ended_on or today
+        return {
+            "baseline": baseline, "baseline_source": source,
+            "baseline_days": [d["day"] for d in before],
+            "latest": latest, "judged": judged, "days": since,
+            "met": met, "all_met": (len(met) == targets and all(met.values())) if judged and targets else None,
+            "day_number": (end - goal.started_on).days + 1,
+        }
+
+    def practice_weeks(self, weeks: int, session_gap: timedelta, today: Optional[date] = None) -> List[dict]:
+        """Per week (Monday to Sunday, days from 04:00) the time spent playing: sittings from the
+        start of their first run to the end of their last (a break longer than session_gap ends
+        one), the time in runs alone, and the number of sittings and runs. Newest week last."""
+        today = today or day_of(datetime.now())
+        this_monday = today - timedelta(days=today.weekday())
+        first_monday = this_monday - timedelta(weeks=weeks - 1)
+        since = datetime.combine(first_monday, time()) + DAY_START
+        runs = (self.db.query(KovaaksRun).filter(KovaaksRun.played_at.isnot(None), KovaaksRun.played_at >= since)
+                .order_by(KovaaksRun.played_at).all())
+        result = {first_monday + timedelta(weeks=i): {"sittings": 0, "runs": 0, "minutes": 0.0, "run_minutes": 0.0}
+                  for i in range(weeks)}
+        sitting_start = sitting_end = None
+        sitting_week = None
+
+        def close():
+            if sitting_start is not None and sitting_week in result:
+                result[sitting_week]["sittings"] += 1
+                result[sitting_week]["minutes"] += (sitting_end - sitting_start).total_seconds() / 60
+
+        for run in runs:
+            length = run_length(run)
+            start, end = run.played_at - length, run.played_at
+            if sitting_end is None or start - sitting_end > session_gap:
+                close()
+                sitting_start, sitting_end = start, end
+                day = day_of(start)
+                sitting_week = day - timedelta(days=day.weekday())
+            else:
+                sitting_end = max(sitting_end, end)
+            day = day_of(run.played_at)
+            week = day - timedelta(days=day.weekday())
+            if week in result:
+                result[week]["runs"] += 1
+                result[week]["run_minutes"] += length.total_seconds() / 60
+        close()
+        return [{"week_start": week, **values} for week, values in sorted(result.items())]

@@ -4,7 +4,7 @@ from .base import Base
 from .data_types import DataType, DataKind
 from .entries import ScalarEntry, ArrayEntry, ArrayEntryValue, TaskEntry
 from .timeseries import TimeseriesBase, Timeseries, TimeseriesChunk
-from .kovaaks import KovaaksBase, KovaaksRun
+from .kovaaks import KovaaksBase, KovaaksGoal, KovaaksRun
 from .car import CarBase, CarReading, CarTrip
 from .laundry import LaundryBase, LaundryRun, LaundryState, LaundryWatch
 from .printer import PrinterBase, PrintJob, PrinterState, PrinterWatch
@@ -50,6 +50,7 @@ __all__ = [
     "CarTrip",
     "KovaaksBase",
     "KovaaksRun",
+    "KovaaksGoal",
     "TimeseriesBase",
     "Timeseries",
     "TimeseriesChunk",

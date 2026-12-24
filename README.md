@@ -327,6 +327,37 @@ one row per "... Stats.csv" file of the game.
   `GET /api/v1/kovaaks/files`, `GET /api/v1/kovaaks/scenarios`,
   `GET /api/v1/kovaaks/runs?scenario=...`, `GET /api/v1/kovaaks/benchmark`,
   `GET /api/v1/kovaaks/benchmark/days`
+- **Kills and run length:** read from each stats file (`Kills:`, and `Challenge Start:`
+  against the file name's end time); `GET /runs` returns `kills` and `seconds` per run.
+  New columns are filled from the stored files at the start of ippolit.
+
+### Coaching (goals, day measure, practice time)
+
+For the aim coaching (done by a Claude session on the Windows PC, which talks to the API):
+
+- **Goals:** one scenario, one cue and target numbers (score, accuracy, at least so many
+  kills), usually for about two weeks; table `kovaaks_goals` in `kovaaks.db`. Accuracies
+  are fractions (0.65 = 65 %). Start values (baseline) can be given; missing ones are
+  measured from the last three days with 3+ runs before the first day.
+  `GET /api/v1/kovaaks/goals[?active=true]` (each with baseline, latest day, the judged day,
+  `met` per target, `all_met`, all days since the start), `POST /api/v1/kovaaks/goals`,
+  `PATCH /api/v1/kovaaks/goals/{id}` (send `ended_on` to end a focus),
+  `DELETE /api/v1/kovaaks/goals/{id}` (for mistakes; ending keeps the history).
+- **Day measure:** a day of a scenario (from 04:00) is judged by the middle (median) of
+  its first three runs, for score, accuracy and kills each; the best run is shown for
+  comparison only. A day with fewer runs is marked `complete: false` and not counted.
+  Targets are checked against the latest complete day. `GET /api/v1/kovaaks/daily?scenario=&days=`.
+- **Practice time:** per week (Monday to Sunday) the minutes in sittings (first run's start
+  to last run's end; a break of more than `IPPOLIT_KOVAAKS_SESSION_GAP_MIN` = 10 starts a
+  new sitting), the minutes in runs alone, sittings and runs, against
+  `IPPOLIT_KOVAAKS_WEEKLY_BUDGET_MIN` = 75 (a ceiling as much as a target).
+  `GET /api/v1/kovaaks/practice?weeks=8`.
+- **Website (KovaaK's tab):** a card per current goal (cue, start, latest counted day,
+  target; green when reached) and the practice per week at the top; *New coaching goal*
+  below them adds one, *End focus* and *Remove* on the card. The chart draws each day's
+  measure as a diamond (hollow: fewer than three runs) for up to three challenges, a
+  dotted line where a focus started (and ended) and its targets as dashed lines; the
+  Viscose S2 chart does the same.
 
 ## Car (Pleos Vehicle Data API)
 

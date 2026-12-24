@@ -1,17 +1,26 @@
-"""API routes for KovaaK's aim trainer runs: upload of stats files and runs per scenario."""
+"""API routes for KovaaK's aim trainer runs: upload of stats files and runs per scenario, and
+coaching: goals, the day measure (middle of a day's first three runs) and the practice time."""
 
 import logging
-from typing import List
+from datetime import datetime, timedelta
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy.orm import Session
+
+from ...config import settings
+from ...models import KovaaksGoal
+from ...schemas.kovaaks import (
+    KovaaksDaily, KovaaksDay, KovaaksGoalRead, KovaaksGoals, KovaaksGoalUpdate, KovaaksGoalWrite, KovaaksPractice,
+    KovaaksWeek,
+)
 
 from ...schemas import (
     KovaaksBenchmark, KovaaksBenchmarkDay, KovaaksBenchmarkDays, KovaaksBenchmarkScenario, KovaaksFiles,
     KovaaksImportResult, KovaaksRunRead, KovaaksRuns, KovaaksScenario, KovaaksScenarioList,
 )
 from ...services import KovaaksService
-from ...services.kovaaks_service import BENCHMARK_NAME, FILE_SUFFIX
+from ...services.kovaaks_service import BENCHMARK_NAME, FILE_SUFFIX, MAX_RUN, day_of
 from ..dependencies import get_database_session, get_kovaaks_service
 
 logger = logging.getLogger(__name__)
@@ -95,7 +104,104 @@ async def get_runs(
                 score=run.score,
                 relative_score=run.score / best * 100 if run.score is not None and best and best > 0 else None,
                 accuracy=run.accuracy,
+                kills=run.kills,
+                seconds=(run.played_at - run.started_at).total_seconds()
+                if run.started_at and run.played_at and timedelta(0) <= run.played_at - run.started_at <= MAX_RUN
+                else None,
             )
             for i, run in enumerate(runs, start=1)
         ],
+    )
+
+
+# --- coaching ---------------------------------------------------------------------------------------
+
+@router.get("/daily", response_model=KovaaksDaily)
+async def get_daily(
+    scenario: str = Query(..., description="Scenario name"),
+    days: int = Query(0, ge=0, description="Only the last days (0 = all)"),
+    service: KovaaksService = Depends(get_kovaaks_service),
+) -> KovaaksDaily:
+    """Per day the middle (median) of the first three runs of the scenario: score, accuracy and
+    kills each. Days with fewer runs are marked complete=false."""
+    since = day_of(datetime.now()) - timedelta(days=days - 1) if days else None
+    return KovaaksDaily(scenario=scenario, days=[KovaaksDay(**d) for d in service.daily(scenario, since)])
+
+
+def _goal_read(service: KovaaksService, goal: KovaaksGoal) -> KovaaksGoalRead:
+    status_ = service.goal_status(goal)
+    return KovaaksGoalRead(
+        id=goal.id, scenario=goal.scenario, cue=goal.cue, started_on=goal.started_on, ended_on=goal.ended_on,
+        active=goal.ended_on is None, target_score=goal.target_score, target_accuracy=goal.target_accuracy,
+        target_kills=goal.target_kills, note=goal.note, created_at=goal.created_at, updated_at=goal.updated_at,
+        **status_,
+    )
+
+
+def _goal(service: KovaaksService, goal_id: int) -> KovaaksGoal:
+    goal = service.db.get(KovaaksGoal, goal_id)
+    if goal is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No goal {goal_id}")
+    return goal
+
+
+def _check_dates(goal: KovaaksGoal) -> None:
+    if goal.ended_on is not None and goal.ended_on < goal.started_on:
+        raise HTTPException(status_code=422, detail="ended_on is before started_on")
+
+
+@router.get("/goals", response_model=KovaaksGoals)
+async def list_goals(
+    active: bool = Query(False, description="Only the current ones (not ended)"),
+    service: KovaaksService = Depends(get_kovaaks_service),
+) -> KovaaksGoals:
+    """Coaching goals, current ones first, each with its baseline, latest day and whether the
+    targets are met on the latest day with at least three runs."""
+    return KovaaksGoals(goals=[_goal_read(service, g) for g in service.goals(active_only=active)])
+
+
+@router.post("/goals", response_model=KovaaksGoalRead, status_code=201)
+async def create_goal(body: KovaaksGoalWrite, service: KovaaksService = Depends(get_kovaaks_service)) -> KovaaksGoalRead:
+    """A new goal (a current focus unless ended_on is given)."""
+    values = body.model_dump()
+    values["started_on"] = values["started_on"] or day_of(datetime.now())
+    goal = KovaaksGoal(**values)
+    _check_dates(goal)
+    service.db.add(goal)
+    service.db.commit()
+    return _goal_read(service, goal)
+
+
+@router.patch("/goals/{goal_id}", response_model=KovaaksGoalRead)
+async def update_goal(goal_id: int, body: KovaaksGoalUpdate,
+                      service: KovaaksService = Depends(get_kovaaks_service)) -> KovaaksGoalRead:
+    """Change a goal; only the fields sent change (send ended_on to end the focus, null to resume it)."""
+    goal = _goal(service, goal_id)
+    for field, value in body.model_dump(exclude_unset=True).items():
+        if field in ("scenario", "started_on") and value is None:
+            raise HTTPException(status_code=422, detail=f"{field} cannot be empty")
+        setattr(goal, field, value)
+    _check_dates(goal)
+    service.db.commit()
+    return _goal_read(service, goal)
+
+
+@router.delete("/goals/{goal_id}", status_code=204)
+async def delete_goal(goal_id: int, service: KovaaksService = Depends(get_kovaaks_service)) -> Response:
+    """Remove a goal (one entered by mistake; to finish a focus, set ended_on instead). Runs stay."""
+    service.db.delete(_goal(service, goal_id))
+    service.db.commit()
+    return Response(status_code=204)
+
+
+@router.get("/practice", response_model=KovaaksPractice)
+async def get_practice(
+    weeks: int = Query(8, ge=1, le=104, description="How many weeks, this one included"),
+    service: KovaaksService = Depends(get_kovaaks_service),
+) -> KovaaksPractice:
+    """Minutes played per week (Monday to Sunday), against the weekly budget."""
+    gap = settings.kovaaks.session_gap_min
+    return KovaaksPractice(
+        budget_minutes=settings.kovaaks.weekly_budget_min, session_gap_minutes=gap,
+        weeks=[KovaaksWeek(**w) for w in service.practice_weeks(weeks, timedelta(minutes=gap))],
     )

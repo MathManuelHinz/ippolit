@@ -416,6 +416,53 @@ class DataAPI:
             print(f"Error getting KovaaK's runs of {scenario}: {e}")
             return None
 
+    def get_kovaaks_daily(self, scenario: str) -> List[Dict[str, Any]]:
+        """Per day the middle of the first three runs of a scenario (complete=False: fewer runs)."""
+        try:
+            response = requests.get(f"{self.base_url}/kovaaks/daily", params={"scenario": scenario}, timeout=15)
+            response.raise_for_status()
+            return response.json()["days"]
+        except Exception as e:
+            print(f"Error getting KovaaK's days of {scenario}: {e}")
+            return []
+
+    def get_kovaaks_goals(self, active: bool = False) -> Optional[List[Dict[str, Any]]]:
+        """Coaching goals with their status; None if the API is not reachable."""
+        try:
+            response = requests.get(f"{self.base_url}/kovaaks/goals", params={"active": str(active).lower()}, timeout=15)
+            response.raise_for_status()
+            return response.json()["goals"]
+        except Exception as e:
+            print(f"Error getting KovaaK's goals: {e}")
+            return None
+
+    def get_kovaaks_practice(self, weeks: int = 8) -> Optional[Dict[str, Any]]:
+        """Minutes played per week against the weekly budget."""
+        try:
+            response = requests.get(f"{self.base_url}/kovaaks/practice", params={"weeks": weeks}, timeout=15)
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            print(f"Error getting KovaaK's practice time: {e}")
+            return None
+
+    def kovaaks_goal_request(self, method: str, path: str, body: Optional[Dict[str, Any]] = None) -> tuple:
+        """A change to the goals; returns (ok, the response JSON or an error text)."""
+        try:
+            response = requests.request(method, f"{self.base_url}/kovaaks/goals{path}", json=body, timeout=15)
+            if response.status_code >= 400:
+                try:
+                    detail = response.json().get("detail", response.text)
+                except ValueError:
+                    detail = response.text
+                if isinstance(detail, list):
+                    detail = "; ".join(f"{'.'.join(str(x) for x in d.get('loc', [])[1:])}: {d.get('msg')}" for d in detail)
+                return False, str(detail)
+            return True, response.json() if response.content else None
+        except Exception as e:
+            print(f"Error in goal request {method} {path}: {e}")
+            return False, "API not reachable"
+
     def get_laundry_runs(self, days: int = 0) -> Optional[List[Dict[str, Any]]]:
         """Recorded washer and dryer runs, newest first; None if the API is not reachable."""
         try:
@@ -891,9 +938,50 @@ def _played_at(runs: List[Dict[str, Any]]) -> List[datetime]:
     return [datetime.fromisoformat(r["played_at"]) if r.get("played_at") else None for r in runs]
 
 
-def build_kovaaks_chart(scenarios: List[str], colors: Dict[str, str], value: str = "relative") -> go.Figure:
+KOVAAKS_DAY_MARKS_LIMIT = 3  # day measures are drawn for up to this many challenges at once
+KOVAAKS_DAY_START = timedelta(hours=4)  # days start at 04:00, as in the API
+
+
+def _day_start(day: str) -> datetime:
+    return datetime.combine(date.fromisoformat(day), time()) + KOVAAKS_DAY_START
+
+
+def _add_goal_marks(fig: go.Figure, goal: Dict[str, Any], color: str, best: Optional[float], relative: bool,
+                    last_run: Optional[datetime]) -> None:
+    """A dotted line on the day a focus started (and ended), and its targets as dashed lines."""
+    start = _day_start(goal["started_on"])
+    end = _day_start(goal["ended_on"]) + timedelta(days=1) if goal.get("ended_on") else max(
+        filter(None, [last_run, datetime.now()]))
+    for x in [start] + ([end] if goal.get("ended_on") else []):
+        fig.add_shape(type="line", x0=x, x1=x, y0=0, y1=1, xref="x", yref="paper",
+                      line=dict(color=color, width=1.5, dash="dot"))
+    label = goal.get("cue") or goal["scenario"]
+    # written upwards along the line, so it never covers the subplot titles
+    fig.add_annotation(x=start, y=0.98, xref="x", yref="paper", yanchor="top", xanchor="right", xshift=-2,
+                       textangle=-90, showarrow=False,
+                       text=f"focus{' (ended)' if goal.get('ended_on') else ''}: {label[:45]}",
+                       font=dict(size=10, color=color))
+    target = goal.get("target_score")
+    if target is not None and (not relative or best):
+        y = target / best * 100 if relative else target
+        fig.add_shape(type="line", x0=start, x1=end, y0=y, y1=y, xref="x", yref="y",
+                      line=dict(color=color, width=1, dash="dash"))
+        fig.add_annotation(x=end, y=y, xref="x", yref="y", xanchor="right", yanchor="bottom", showarrow=False,
+                           text=f"target {target:g}", font=dict(size=10, color=color))
+    if goal.get("target_accuracy") is not None:
+        y = goal["target_accuracy"] * 100
+        fig.add_shape(type="line", x0=start, x1=end, y0=y, y1=y, xref="x", yref="y2",
+                      line=dict(color=color, width=1, dash="dash"))
+        fig.add_annotation(x=end, y=y, xref="x", yref="y2", xanchor="right", yanchor="bottom", showarrow=False,
+                           text=f"target {y:g} %", font=dict(size=10, color=color))
+
+
+def build_kovaaks_chart(scenarios: List[str], colors: Dict[str, str], value: str = "relative",
+                        goals: Optional[List[Dict[str, Any]]] = None) -> go.Figure:
     """Score (value "relative": in % of the best score, "score": as is) and accuracy of
-    each scenario over time."""
+    each scenario over time. With few challenges, each day's measure (the middle of its first
+    three runs) is drawn as a diamond (hollow: fewer than three runs, not counted); goals of the
+    shown challenges get a line on their start and their targets."""
     if not scenarios:
         return go.Figure().add_annotation(text="Select at least one challenge", showarrow=False)
 
@@ -934,6 +1022,28 @@ def build_kovaaks_chart(scenarios: List[str], colors: Dict[str, str], value: str
             ),
             row=2, col=1,
         )
+        best = data.get("best_score")
+        if len(scenarios) <= KOVAAKS_DAY_MARKS_LIMIT:
+            days = [d for d in api.get_kovaaks_daily(name) if d.get("last_counted_at")]
+            if days:
+                x = [datetime.fromisoformat(d["last_counted_at"]) for d in days]
+                symbols = ["diamond" if d["complete"] else "diamond-open" for d in days]
+                text = [f"{d['day']}: middle of the first {d['counted_runs']} of {d['runs']} runs"
+                        + ("" if d["complete"] else " (fewer than 3: not counted)")
+                        + (f", {d['kills']:g} kills" if d.get("kills") else "") for d in days]
+                mark = dict(size=12, color=colors[name], symbol=symbols, line=dict(width=1.5, color="#ffffff"))
+                day_scores = [(d["score"] / best * 100 if best else None) if relative else d["score"] for d in days]
+                fig.add_trace(go.Scatter(
+                    x=x, y=day_scores, mode="markers", marker=mark, name=f"{name}: day", legendgroup=name,
+                    showlegend=False, text=text, hovertemplate="%{text}<br>%{y:.1f}<extra>day measure</extra>"),
+                    row=1, col=1)
+                fig.add_trace(go.Scatter(
+                    x=x, y=[d["accuracy"] * 100 if d["accuracy"] is not None else None for d in days],
+                    mode="markers", marker=mark, name=f"{name}: day", legendgroup=name, showlegend=False,
+                    text=text, hovertemplate="%{text}<br>%{y:.1f} %<extra>day measure</extra>"), row=2, col=1)
+        for goal in goals or []:
+            if goal["scenario"].strip().lower() == name.strip().lower():
+                _add_goal_marks(fig, goal, colors[name], best, relative, max(filter(None, times), default=None))
 
     if relative:
         fig.update_yaxes(ticksuffix=" %", row=1, col=1)
@@ -2583,6 +2693,34 @@ app_ui = ui.page_navbar(
     ),
     ui.nav_panel(
         "KovaaK's",
+        ui.output_ui("kovaaks_focus"),
+        ui.tags.details(
+            ui.tags.summary("New coaching goal", class_="text-muted small mb-2"),
+            ui.card(
+                ui.layout_columns(
+                    ui.output_ui("kovaaks_goal_scenario_select"),
+                    ui.input_text("kovaaks_goal_cue", "Cue:", placeholder="e.g. Get in front, let it touch, click",
+                                  width="100%"),
+                    ui.input_date("kovaaks_goal_start", "First day:"),
+                    col_widths=[4, 5, 3],
+                ),
+                ui.layout_columns(
+                    ui.input_numeric("kovaaks_goal_t_score", "Target score:", None, min=0),
+                    ui.input_numeric("kovaaks_goal_t_acc", "Target accuracy %:", None, min=0, max=100),
+                    ui.input_numeric("kovaaks_goal_t_kills", "Target kills (at least):", None, min=0),
+                    ui.input_numeric("kovaaks_goal_b_score", "Start: score", None, min=0),
+                    ui.input_numeric("kovaaks_goal_b_acc", "Start: accuracy %", None, min=0, max=100),
+                    ui.input_numeric("kovaaks_goal_b_kills", "Start: kills", None, min=0),
+                    col_widths=[2, 2, 2, 2, 2, 2],
+                ),
+                ui.div(
+                    ui.input_action_button("kovaaks_goal_save", "Save goal", class_="btn-primary me-2"),
+                    ui.span("Empty start values are measured from the last three days with 3+ runs before "
+                            "the first day.", class_="text-muted small"),
+                ),
+                ui.output_ui("kovaaks_goal_message"),
+            ),
+        ),
         ui.layout_columns(
             ui.card(
                 ui.card_header("KovaaK's Runs"),
@@ -3561,11 +3699,238 @@ def server(input: Inputs, output: Outputs, session: Session):
     def import_viscose_files():
         viscose_message.set(import_stats_files(input.viscose_files()))
 
+    kovaaks_goals_version = reactive.value(0)  # raised after a goal changes
+    kovaaks_goal_note = reactive.value(None)  # (ok, text) of the last goal change
+
+    @reactive.calc
+    def kovaaks_goals():
+        """All goals with their status; reloaded after an import, a goal change, or every 5 minutes."""
+        reactive.invalidate_later(300)
+        kovaaks_version()
+        kovaaks_goals_version()
+        return api.get_kovaaks_goals() or []
+
+    def _pct(value: Optional[float]) -> str:
+        return f"{value * 100:.1f} %" if value is not None else "–"
+
+    def _num(value: Optional[float]) -> str:
+        return f"{value:g}" if value is not None else "–"
+
+    def focus_card(goal: Dict[str, Any]) -> Any:
+        """One current goal: cue, start, latest day, target."""
+        judged, latest = goal.get("judged"), goal.get("latest")
+        rows = []
+        for key, label, fmt in (("score", "Score", _num), ("accuracy", "Accuracy", _pct), ("kills", "Kills", _num)):
+            target = goal.get(f"target_{key}")
+            if target is None:
+                continue
+            met = goal["met"].get(key)
+            value = judged[key] if judged else None
+            cell_class = "fw-bold " + ("text-success" if met else "text-body" if met is None else "text-danger")
+            source = goal["baseline_source"].get(key)
+            rows.append(ui.tags.tr(
+                ui.tags.td(label),
+                ui.tags.td(fmt(goal["baseline"].get(key)),
+                           ui.span(" (measured)" if source == "measured" and goal["baseline"].get(key) is not None
+                                   else "", class_="text-muted small")),
+                ui.tags.td(fmt(value), class_=cell_class),
+                ui.tags.td(("at least " if key == "kills" else "") + fmt(target)),
+            ))
+        if judged:
+            when = f"{date.fromisoformat(judged['day']):%a %d.%m.}: middle of the first 3 of {judged['runs']} runs"
+        elif goal["day_number"] < 1:
+            when = "not started yet"
+        else:
+            when = "no day with 3 runs since the start yet"
+        extra = None
+        if latest and (not judged or latest["day"] != judged["day"]):
+            extra = ui.p(f"{date.fromisoformat(latest['day']):%a %d.%m.}: only {latest['runs']} "
+                         f"run{'s' if latest['runs'] != 1 else ''}, not counted (3 needed)",
+                         class_="text-muted small mb-1")
+        status = ("Target reached on the last counted day" if goal.get("all_met")
+                  else "Not there yet" if goal.get("all_met") is False else None)
+        return ui.card(
+            ui.card_header(
+                ui.span(goal["scenario"], class_="fw-bold"),
+                ui.span(f"  day {goal['day_number']} · since {date.fromisoformat(goal['started_on']):%d.%m.}"
+                        if goal["day_number"] >= 1 else f"  starts {date.fromisoformat(goal['started_on']):%a %d.%m.}",
+                        class_="text-muted small"),
+            ),
+            ui.p(f"\u201c{goal['cue']}\u201d", class_="fs-4 fst-italic mb-2") if goal.get("cue") else None,
+            ui.tags.table(
+                ui.tags.thead(ui.tags.tr(ui.tags.th(""), ui.tags.th("Start"), ui.tags.th("Latest day"),
+                                         ui.tags.th("Target"))),
+                ui.tags.tbody(*rows),
+                class_="table table-sm mb-1",
+            ),
+            ui.p(when, class_="text-muted small mb-1"),
+            extra,
+            ui.p(status, class_="small mb-1 " + ("text-success" if goal.get("all_met") else "text-muted")) if status else None,
+            ui.p(goal["note"], class_="small mb-1") if goal.get("note") else None,
+            ui.div(
+                ui.tags.button("End focus", type="button", class_="btn btn-sm btn-outline-secondary me-1",
+                               onclick=click_js("kovaaks_goal_end", goal["id"])),
+                ui.tags.button("Remove", type="button", class_="btn btn-sm btn-outline-danger",
+                               onclick=f"if (confirm('Remove this goal? (Ending it keeps it in the history.)')) "
+                                       + click_js("kovaaks_goal_remove", goal["id"])),
+            ),
+        )
+
+    def practice_card(practice: Optional[Dict[str, Any]]) -> Any:
+        """Minutes played this week against the budget, and the weeks before."""
+        if not practice:
+            return ui.card(ui.card_header("Practice per week"), ui.p("API not reachable."))
+        budget = practice["budget_minutes"]
+        weeks = practice["weeks"]
+        rows = []
+        for i, week in enumerate(reversed(weeks)):
+            minutes = week["minutes"]
+            share = min(minutes / budget * 100, 100) if budget else 0
+            over = minutes > budget * 1.1
+            start = date.fromisoformat(week["week_start"])
+            rows.append(ui.div(
+                ui.div(
+                    ui.span("This week" if i == 0 else f"{start:%d.%m.}", class_="fw-bold" if i == 0 else ""),
+                    ui.span(f"{minutes:.0f} of {budget} min · {week['sittings']} sitting"
+                            f"{'s' if week['sittings'] != 1 else ''}, {week['runs']} runs",
+                            class_="small " + ("text-warning-emphasis" if over else "text-muted")),
+                    class_="d-flex justify-content-between",
+                ),
+                ui.div(ui.div(class_="progress-bar " + ("bg-warning" if over else "bg-primary"),
+                              style=f"width: {share:.0f}%"),
+                       class_="progress mb-2", style="height: 6px" if i else "height: 10px"),
+            ))
+        return ui.card(
+            ui.card_header("Practice per week"),
+            *rows,
+            ui.p(f"From the first run's start to the last run's end of each sitting (a break over "
+                 f"{practice['session_gap_minutes']} min starts a new one). The budget is a ceiling as much "
+                 f"as a target.", class_="text-muted small mb-0"),
+        )
+
+    @output
+    @render.ui
+    def kovaaks_focus():
+        goals = [g for g in kovaaks_goals() if g["active"]]
+        practice = api.get_kovaaks_practice(6)
+        cards = [focus_card(g) for g in goals] or [ui.card(
+            ui.card_header("Current focus"),
+            ui.p("No current coaching goal. Add one below (New coaching goal), or the coaching session on the "
+                 "Windows PC can send it through the API (POST /api/v1/kovaaks/goals).", class_="text-muted small"))]
+        widths = [4] * min(len(cards), 2) + [4]
+        if len(cards) > 2:
+            widths = [12 // (len(cards) + 1)] * (len(cards) + 1)
+        return ui.div(
+            ui.layout_columns(*cards[:3], practice_card(practice), col_widths=widths[:len(cards[:3]) + 1]),
+            ui.output_ui("kovaaks_goal_status"),
+        )
+
+    def goal_note() -> Any:
+        note = kovaaks_goal_note()
+        if not note:
+            return None
+        ok, text = note
+        return ui.p(text, class_="small mt-2 mb-0 " + ("text-success" if ok else "text-danger"))
+
+    @output
+    @render.ui
+    def kovaaks_goal_status():
+        return goal_note()
+
+    @output
+    @render.ui
+    def kovaaks_goal_message():
+        return goal_note()
+
+    @output
+    @render.ui
+    def kovaaks_goal_scenario_select():
+        kovaaks_version()
+        names = [sc["name"] for sc in api.get_kovaaks_scenarios()]
+        return ui.input_selectize("kovaaks_goal_scenario", "Challenge:", choices=names,
+                                  selected=names[0] if names else None, width="100%")
+
+    @reactive.effect
+    @reactive.event(input.kovaaks_goal_save)
+    def _save_goal():
+        def number(value):
+            return None if value is None or value == "" else float(value)
+
+        def fraction(value):
+            value = number(value)
+            return value / 100 if value is not None else None
+
+        def whole(value):
+            value = number(value)
+            return int(round(value)) if value is not None else None
+
+        body = {
+            "scenario": input.kovaaks_goal_scenario() or "",
+            "cue": (input.kovaaks_goal_cue() or "").strip() or None,
+            "started_on": input.kovaaks_goal_start().isoformat() if input.kovaaks_goal_start() else None,
+            "target_score": number(input.kovaaks_goal_t_score()),
+            "target_accuracy": fraction(input.kovaaks_goal_t_acc()),
+            "target_kills": whole(input.kovaaks_goal_t_kills()),
+            "baseline_score": number(input.kovaaks_goal_b_score()),
+            "baseline_accuracy": fraction(input.kovaaks_goal_b_acc()),
+            "baseline_kills": whole(input.kovaaks_goal_b_kills()),
+        }
+        if not any(body[k] is not None for k in ("target_score", "target_accuracy", "target_kills")):
+            kovaaks_goal_note.set((False, "Give at least one target."))
+            return
+        ok, result = api.kovaaks_goal_request("POST", "", body)
+        kovaaks_goal_note.set((ok, f"Goal saved: {result['scenario']}." if ok else f"Not saved: {result}"))
+        if ok:
+            for field in ("kovaaks_goal_t_score", "kovaaks_goal_t_acc", "kovaaks_goal_t_kills",
+                          "kovaaks_goal_b_score", "kovaaks_goal_b_acc", "kovaaks_goal_b_kills"):
+                ui.update_numeric(field, value=None)
+            ui.update_text("kovaaks_goal_cue", value="")
+            kovaaks_goals_version.set(kovaaks_goals_version() + 1)
+
+    @reactive.effect
+    @reactive.event(input.kovaaks_goal_end)
+    def _end_goal():
+        goal_id = int(input.kovaaks_goal_end()["value"])
+        today = (datetime.now() - KOVAAKS_DAY_START).date()
+        ok, result = api.kovaaks_goal_request("PATCH", f"/{goal_id}", {"ended_on": today.isoformat()})
+        kovaaks_goal_note.set((ok, "Focus ended; it stays in the history and on the chart." if ok
+                               else f"Not ended: {result}"))
+        kovaaks_goals_version.set(kovaaks_goals_version() + 1)
+
+    @reactive.effect
+    @reactive.event(input.kovaaks_goal_remove)
+    def _remove_goal():
+        goal_id = int(input.kovaaks_goal_remove()["value"])
+        ok, result = api.kovaaks_goal_request("DELETE", f"/{goal_id}")
+        kovaaks_goal_note.set((ok, "Goal removed." if ok else f"Not removed: {result}"))
+        kovaaks_goals_version.set(kovaaks_goals_version() + 1)
+
     @output
     @render.text
     def kovaaks_status():
         """Display the KovaaK's import result."""
         return kovaaks_message()
+
+    def goal_scenarios(scenarios: List[Dict[str, Any]]) -> List[str]:
+        """The challenges of the current goals, spelled as in the list of challenges."""
+        names = {sc["name"].strip().lower(): sc["name"] for sc in scenarios}
+        chosen: List[str] = []
+        for goal in kovaaks_goals():
+            name = names.get(goal["scenario"].strip().lower())
+            if goal["active"] and name and name not in chosen:
+                chosen.append(name)
+        return chosen[:len(KOVAAKS_COLORS)]
+
+    goal_scenarios_shown = {"names": None}  # the goal challenges the selection was last set to
+
+    @reactive.effect
+    def _select_goal_scenarios():
+        """When the current goals change (one added or ended), select their challenges."""
+        names = tuple(sorted(g["scenario"].strip().lower() for g in kovaaks_goals() if g["active"]))
+        before, goal_scenarios_shown["names"] = goal_scenarios_shown["names"], names
+        if before is not None and names != before and names:
+            with reactive.isolate():
+                ui.update_selectize("kovaaks_scenarios", selected=goal_scenarios(api.get_kovaaks_scenarios()))
 
     @output
     @render.ui
@@ -3581,10 +3946,12 @@ def server(input: Inputs, output: Outputs, session: Session):
             group = KOVAAKS_KINDS.get(s.get("kind"), "Other")
             groups.setdefault(group, {})[s["name"]] = f"{s['name']} ({s['runs']} tries)"
         order = list(KOVAAKS_KINDS.values()) + ["Other"]
+        with reactive.isolate():  # a goal change updates the selection itself (_select_goal_scenarios)
+            selected = goal_scenarios(scenarios) or [scenarios[0]["name"]]
         return ui.input_selectize(
             "kovaaks_scenarios", f"Challenges (up to {len(KOVAAKS_COLORS)}):",
             choices={group: groups[group] for group in order if group in groups},
-            selected=[scenarios[0]["name"]], multiple=True,
+            selected=selected, multiple=True,
             options={"maxItems": len(KOVAAKS_COLORS)},
         )
 
@@ -3603,7 +3970,7 @@ def server(input: Inputs, output: Outputs, session: Session):
                 name: KOVAAKS_COLORS[i] if i < len(KOVAAKS_COLORS) else KOVAAKS_OTHER_COLOR
                 for i, name in enumerate(names)
             }
-            return build_kovaaks_chart(names, colors)
+            return build_kovaaks_chart(names, colors, goals=kovaaks_goals())
 
         selected = list(input.kovaaks_scenarios() or [])[:len(KOVAAKS_COLORS)]
         # A challenge keeps its color while selected, others don't repaint when one is removed
@@ -3613,7 +3980,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         for name in selected:
             if name not in kovaaks_colors:
                 kovaaks_colors[name] = next(c for c in KOVAAKS_COLORS if c not in kovaaks_colors.values())
-        return build_kovaaks_chart(selected, kovaaks_colors)
+        return build_kovaaks_chart(selected, kovaaks_colors, goals=kovaaks_goals())
 
     # Laundry tab
 
@@ -5481,7 +5848,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         if selected and not played & set(selected):
             return go.Figure().add_annotation(text="Not played yet: import the stats folder after playing",
                                               showarrow=False)
-        return build_kovaaks_chart(selected, viscose_colors, input.viscose_value())
+        return build_kovaaks_chart(selected, viscose_colors, input.viscose_value(), goals=kovaaks_goals())
 
     @output
     @render_widget
