@@ -2666,6 +2666,7 @@ app_ui = ui.page_navbar(
         ui.layout_columns(
             ui.card(
                 ui.card_header("Timeseries Settings"),
+                ui.card_body(  # not fillable: stretched, the signal list ran into its "Signals:" label
                 ui.output_ui("air_series_select"),
                 ui.input_select(
                     "air_timeframe",
@@ -2685,6 +2686,8 @@ app_ui = ui.page_navbar(
                 ui.input_checkbox("air_doors", "Mark when doors were open", value=True),
                 ui.hr(),
                 ui.input_action_button("plot_air", "Plot", class_="btn-primary"),
+                fillable=False,
+                ),
             ),
             ui.card(
                 ui.card_header("Timeseries"),
@@ -3598,7 +3601,11 @@ def server(input: Inputs, output: Outputs, session: Session):
         if not series:
             return ui.p("No timeseries available (is the API running?)")
         choices = {s["name"]: s.get("description") or s["name"] for s in series}
-        return ui.input_checkbox_group("air_series", "Signals:", choices=choices, selected=[])  # none at the start
+        return ui.TagList(
+            # Shiny pulls a checkbox group's options 10 px up, onto its label
+            ui.tags.style("#air_series .shiny-options-group { margin-top: 0; }"),
+            ui.input_checkbox_group("air_series", "Signals:", choices=choices, selected=[]),  # none at the start
+        )
 
     @output
     @render_widget
