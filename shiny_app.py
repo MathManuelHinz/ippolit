@@ -4593,6 +4593,9 @@ def server(input: Inputs, output: Outputs, session: Session):
     task_version = reactive.value(0)  # raised after every change: reloads tasks and tags
     task_form_version = reactive.value(0)  # raised to empty the new-task form
     task_add_message = reactive.value("")
+    # set by add_task: the next tag-choices update must not put the added task's tags back into the
+    # emptied form (input.task_tags still holds them until the browser reports the new, empty form)
+    task_form_cleared = {"pending": False}
     task_tag_message = reactive.value("")
     task_edit_message = reactive.value("")
     task_editing = reactive.value(None)  # the task (dict) in the edit dialog
@@ -4624,6 +4627,9 @@ def server(input: Inputs, output: Outputs, session: Session):
                 chosen_form = list(input.task_tags() or [])
             except Exception:
                 chosen_form = []
+        if task_form_cleared["pending"]:
+            task_form_cleared["pending"] = False
+            chosen_form = []
         ui.update_selectize("task_filter_tags", choices=names, selected=chosen_filter)
         ui.update_selectize("task_tags", choices=sorted(set(names) | set(chosen_form), key=str.casefold),
                             selected=chosen_form)
@@ -4674,6 +4680,7 @@ def server(input: Inputs, output: Outputs, session: Session):
             task_add_message.set(f"Not saved: {result}")
             return
         task_add_message.set(f"Added: {result['title']}")
+        task_form_cleared["pending"] = True
         task_form_version.set(task_form_version() + 1)
         tasks_changed()
 
