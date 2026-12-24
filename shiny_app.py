@@ -21,6 +21,8 @@ import asyncio
 import os
 import re
 import requests
+
+from ippolit.config import settings
 #from google_auth_oauthlib.flow import InstalledAppFlow # TODO: Add google health support
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Dict, List, Optional, Any, Tuple
@@ -3528,7 +3530,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         plot_dates = []
         plot_values = []
 
-        FILL_ZERO_SCALARS = {"shit_count"}
+        FILL_ZERO_SCALARS = set(settings.tracking.chart_zero_scalars)  # from .env
         FILL_ZERO_ARRAYS = {"caffeine", "pushups", "pullups"}
 
         if data_kind == "scalar":

@@ -7,13 +7,14 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..models import DataType, DataKind
 from ..utils.dates import is_weekday, is_weekend
 from .entry_service import ScalarEntryService, ArrayEntryService, TaskEntryService
 
 # Scalars written with this value on every new day instead of staying empty
 # (e.g. a daily medication); a day's value can still be changed, e.g. to 0
-DAILY_DEFAULTS: Dict[str, float] = {}
+DAILY_DEFAULTS: Dict[str, float] = dict(settings.tracking.daily_defaults)  # from .env
 
 
 class DailyLayoutService:

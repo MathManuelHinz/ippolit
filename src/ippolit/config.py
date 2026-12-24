@@ -2,7 +2,7 @@
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -32,8 +32,8 @@ class TimeseriesSettings(BaseSettings):
     )
     poll_interval: float = Field(default=2.0, description="Seconds between polls of the monitors")
     flush_interval: float = Field(default=30.0, description="Seconds between writes to the database")
-    inside_serial: str = Field(default="", description="Serial of the indoor monitor")
-    outside_serial: str = Field(default="", description="Serial of the outdoor monitor")
+    inside_serial: str = Field(default="", description="Serial of the indoor monitor (set IPPOLIT_TS_INSIDE_SERIAL in .env)")
+    outside_serial: str = Field(default="", description="Serial of the outdoor monitor (set IPPOLIT_TS_OUTSIDE_SERIAL in .env)")
     airgradient_token: Optional[str] = Field(
         default=None,
         description="AirGradient cloud API token, used to fill gaps on startup"
@@ -291,6 +291,22 @@ class AppSettings(BaseSettings):
         self.data_dir.mkdir(exist_ok=True)
 
 
+class TrackingSettings(BaseSettings):
+    """Personal tracking rules that name the user's own variables. They live in .env (not in the
+    repository), e.g. IPPOLIT_TRACKING_DAILY_DEFAULTS='{"my_medication": 1}'."""
+
+    daily_defaults: Dict[str, float] = Field(
+        default_factory=dict,
+        description="Scalars written with this value on every day without one (e.g. a daily medication)"
+    )
+    chart_zero_scalars: List[str] = Field(
+        default_factory=lambda: ["shit_count"],
+        description="Scalars the website charts as 0 on days without a value"
+    )
+
+    model_config = SettingsConfigDict(env_prefix="IPPOLIT_TRACKING_", env_file=".env", extra="ignore")
+
+
 class Settings(BaseSettings):
     """Main application settings combining all configuration."""
     
@@ -305,6 +321,7 @@ class Settings(BaseSettings):
     llm: LlmSettings = Field(default_factory=LlmSettings)
     zigbee: ZigbeeSettings = Field(default_factory=ZigbeeSettings)
     calendar: CalendarSettings = Field(default_factory=CalendarSettings)
+    tracking: TrackingSettings = Field(default_factory=TrackingSettings)
     tasks: TasksSettings = Field(default_factory=TasksSettings)
     food: FoodSettings = Field(default_factory=FoodSettings)
     symptoms: SymptomsSettings = Field(default_factory=SymptomsSettings)

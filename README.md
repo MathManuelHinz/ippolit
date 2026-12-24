@@ -217,7 +217,7 @@ app = App(ui.page(...), server)
 
 ## Daily Default Values
 
-Scalars in `DAILY_DEFAULTS` (`src/ippolit/services/daily_layout_service.py`,
+Scalars in `DAILY_DEFAULTS` (set in `.env` as `IPPOLIT_TRACKING_DAILY_DEFAULTS='{"<variable>": 1}'`,
 e.g. a daily medication = 1) get that value on every day automatically. The API
 writes it at startup and every hour for the last 7 days that have no value yet,
 so days the PC was off are filled too. Change a day's value (e.g. to 0 for a

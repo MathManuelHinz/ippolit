@@ -241,3 +241,11 @@ voice_inbox/
 
 # Google Calendar copy (private events)
 calendar.ics
+
+# Personal data: the live main database, the old diary and its importer, receipts, the old
+# data-type list. They stay on disk; personal tracking rules go into .env (IPPOLIT_TRACKING_*)
+ippolit.db
+project.json
+import_project_json.py
+ippolit_config.json
+receipts/

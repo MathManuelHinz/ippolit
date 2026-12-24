@@ -16,6 +16,7 @@ from typing import Dict, List, Set
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..config import settings
 from ..models import ArrayEntry, ArrayEntryValue, DataKind, DataType, ScalarEntry, TaskEntry
 
 # Variables that get a 0 on tracked days without a value
@@ -30,7 +31,7 @@ AUTOMATIC = {
     "pm25_inside_daily_avg", "pm25_outside_daily_avg", "temperature_inside_daily_avg",
     "temperature_outside_daily_avg", "car_battery", "car_distance", "car_charged", "washer_runs", "dryer_runs",
     "laundry_energy", "print_jobs", "print_hours", "print_filament", "vacuum_runs", "vacuum_minutes", "vacuum_area", "kovaaks_runs", "price", "water_litres", "fluid_litres",
-}
+} | set(settings.tracking.daily_defaults)  # values filled by default are not tracked by hand
 
 
 class ZeroFillService:
