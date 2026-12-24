@@ -48,6 +48,10 @@ class Task(TasksBase):
     planned_date = Column(Date, nullable=True, index=True)  # the day you want to do it
     due_date = Column(Date, nullable=True, index=True)  # the day it has to be done by
     completed_date = Column(Date, nullable=True, index=True)
+    # Routine tasks (ippolit.services.routine_service): the yes/no counter they belong to and the
+    # day they were created for; both empty for tasks added by hand
+    routine = Column(String(100), nullable=True, index=True)
+    routine_day = Column(Date, nullable=True)
     created_at = Column(DateTime, nullable=False)
     updated_at = Column(DateTime, nullable=False)
 

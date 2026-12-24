@@ -5,9 +5,10 @@ from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from ...database import tasks_db_manager
+from ...database import db_manager, tasks_db_manager
 from ...models import Task
 from ...schemas.tasks import TagCreate, TagList, TagRead, TaskComplete, TaskCreate, TaskList, TaskRead, TaskUpdate
+from ...services.routine_service import RoutineService
 from ...services.task_service import TaskError, TaskService, is_overdue
 
 router = APIRouter(prefix="/tasks", tags=["Tasks"])
@@ -17,13 +18,28 @@ def _read(task: Task) -> TaskRead:
     return TaskRead(
         id=task.id, title=task.title, notes=task.notes, tags=[t.name for t in task.tags],
         planned_date=task.planned_date, due_date=task.due_date, completed_date=task.completed_date,
-        done=task.completed_date is not None, overdue=is_overdue(task),
+        done=task.completed_date is not None, routine=task.routine, overdue=is_overdue(task),
         created_at=task.created_at, updated_at=task.updated_at,
     )
 
 
 def _error(e: TaskError) -> HTTPException:
     return HTTPException(status_code=404 if str(e).startswith("no ") else 400, detail=str(e))
+
+
+def _change(task_id: int, change) -> TaskRead:
+    """Apply change(service) to a task; a routine task's yes/no counter follows its completion."""
+    with tasks_db_manager.session_factory() as db:
+        service = TaskService(db)
+        try:
+            before = service.get(task_id).completed_date
+            task = change(service)
+        except TaskError as e:
+            raise _error(e)
+        if task.routine:
+            with db_manager.session_factory() as main_db:
+                RoutineService(db, main_db).completion_changed(task, before)
+        return _read(task)
 
 
 @router.get("/", response_model=TaskList)
@@ -39,6 +55,7 @@ async def list_tasks(
     overdue: bool = Query(False, description="Only open tasks whose due date has passed"),
     q: Optional[str] = Query(None, description="Text in title or notes"),
     sort: str = Query("auto", description="auto, planned, due, completed, created or title"),
+    hide_done_routines: bool = Query(False, description="Leave out done routine tasks whatever the other filters"),
 ) -> TaskList:
     """Tasks matching all filters. Sort auto: open tasks by their planned or due date (whichever is
     first, no date last), then done tasks by completion date, newest first."""
@@ -46,7 +63,8 @@ async def list_tasks(
         try:
             tasks = TaskService(db).search(
                 status=status, tags=tag, tag_mode=tag_mode, untagged=untagged, date_field=date_field,
-                start=start, end=end, without_date=without_date, text=q, sort=sort)
+                start=start, end=end, without_date=without_date, text=q, sort=sort,
+                hide_done_routines=hide_done_routines)
         except TaskError as e:
             raise _error(e)
         result = [_read(t) for t in tasks if not overdue or is_overdue(t)]
@@ -100,31 +118,19 @@ async def get_task(task_id: int) -> TaskRead:
 @router.patch("/{task_id}", response_model=TaskRead)
 async def update_task(task_id: int, body: TaskUpdate) -> TaskRead:
     """Change only the fields sent; null clears a date or the notes, tags replaces all tags."""
-    with tasks_db_manager.session_factory() as db:
-        try:
-            return _read(TaskService(db).update(task_id, body.model_dump(exclude_unset=True)))
-        except TaskError as e:
-            raise _error(e)
+    return _change(task_id, lambda service: service.update(task_id, body.model_dump(exclude_unset=True)))
 
 
 @router.post("/{task_id}/complete", response_model=TaskRead)
 async def complete_task(task_id: int, body: Optional[TaskComplete] = None) -> TaskRead:
-    """Mark a task done, today or on the given day."""
-    with tasks_db_manager.session_factory() as db:
-        try:
-            return _read(TaskService(db).complete(task_id, body.completed_date if body else None))
-        except TaskError as e:
-            raise _error(e)
+    """Mark a task done, today or on the given day (routine tasks: a day starts at 04:00)."""
+    return _change(task_id, lambda service: service.complete(task_id, body.completed_date if body else None))
 
 
 @router.post("/{task_id}/reopen", response_model=TaskRead)
 async def reopen_task(task_id: int) -> TaskRead:
     """Mark a done task open again (removes the completion date)."""
-    with tasks_db_manager.session_factory() as db:
-        try:
-            return _read(TaskService(db).reopen(task_id))
-        except TaskError as e:
-            raise _error(e)
+    return _change(task_id, lambda service: service.reopen(task_id))
 
 
 @router.delete("/{task_id}", status_code=204)

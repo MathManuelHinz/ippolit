@@ -15,6 +15,7 @@ from ..database import (
     car_db_manager, db_manager, kovaaks_db_manager, laundry_db_manager, printer_db_manager, vacuum_db_manager, notes_db_manager, tasks_db_manager, food_db_manager, symptoms_db_manager, timeseries_db_manager, doors_db_manager,
 )
 from ..services import DailyLayoutService, FoodService, KovaaksService, TaskService
+from ..services.routine_service import RoutineService
 from ..services.zero_fill_service import ZeroFillService
 from ..utils import get_current_date
 from .. import trmnl
@@ -48,8 +49,27 @@ def _fill_daily_defaults_hourly() -> None:
         time.sleep(3600)
 
 
+# Seconds between runs of the routine tasks (expire yesterday's, create today's): a new day starts at 04:00
+ROUTINE_INTERVAL = 60
+
+
+def _run_routines_forever() -> None:
+    """Keep the routine tasks (settings.tracking.routines) up to date."""
+    while True:
+        try:
+            with tasks_db_manager.session_factory() as tasks_db, db_manager.session_factory() as db:
+                done = RoutineService(tasks_db, db).run()
+            for kind in ("expired", "created"):
+                if done[kind]:
+                    logger.info("Routines %s: %s", kind, ", ".join(done[kind]))
+        except Exception:
+            logger.exception("Routine tasks failed")
+        time.sleep(ROUTINE_INTERVAL)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    threading.Thread(target=_run_routines_forever, name="routines", daemon=True).start()
     threading.Thread(target=_fill_daily_defaults_hourly, name="daily-defaults", daemon=True).start()
     threading.Thread(target=pleos.run_forever, name="car", daemon=True).start()
     threading.Thread(target=miele.run_forever, name="laundry", daemon=True).start()
@@ -127,9 +147,15 @@ def create_app() -> FastAPI:
     notes_db_manager.add_missing_columns()
     car_db_manager.create_tables()
     tasks_db_manager.create_tables()
+    tasks_added = tasks_db_manager.add_missing_columns()  # before the first query of the new columns
+    if tasks_added:
+        logger.info("Tasks: added %s", ", ".join(tasks_added))
     with tasks_db_manager.session_factory() as db:
         if TaskService(db).seed_default_tags():
             logger.info("Tasks: predefined tags created")
+    with tasks_db_manager.session_factory() as tasks_db, db_manager.session_factory() as db:
+        for change in RoutineService(tasks_db, db).ensure_counters():
+            logger.info("Routines: counter %s", change)
     food_db_manager.create_tables()
     food_added = food_db_manager.add_missing_columns()  # before the first query of the new columns
     if food_added:

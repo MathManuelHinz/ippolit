@@ -40,7 +40,10 @@ import uvicorn  # noqa: E402
 
 from ippolit.api.app import app  # noqa: E402
 from ippolit.models import CarReading, CarTrip  # noqa: E402
+from ippolit.services import routine_service  # noqa: E402
 from ippolit.services.task_service import DEFAULT_TAGS  # noqa: E402
+
+routine_service.ROUTINES.clear()  # no routine tasks in the task lists of these tests (see test_routines)
 from ippolit.services.food_service import DEFAULT_ITEMS  # noqa: E402
 
 

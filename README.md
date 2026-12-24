@@ -704,8 +704,17 @@ included in the database backups). Days are local dates.
   period (overdue, today, this week, next 7 days, this month, last 7/30 days,
   custom) applied to the planned, due or completion date, or planned or due.
   Clicking a tag shows only its tasks.
+- **Routine tasks:** chores listed in `.env` as `IPPOLIT_TRACKING_ROUTINES`, e.g.
+  `[{"counter": "plants", "title": "Water plants", "every": "daily"}, {"counter": "bins",
+  "title": "Bins out", "every": "monday"}]` (`every`: `daily` or a weekday; none by default).
+  Each is added to the list on its day (tag `routine`) and has a yes/no counter of the same
+  name in the main database (created if missing; an existing one keeps its history). Ticking it writes yes on the day it was done; when the next one comes (a day
+  starts at 04:00) an undone one is deleted and its day gets no. Done routine tasks never
+  show on the website, and their counters are only shown (read-only) in the daily view; an
+  NFC tag (`/quick/<counter>`) ticks the open task.
 - **API:** `GET /api/v1/tasks/` (filters `status`, `tag` (repeat), `tag_mode`,
-  `untagged`, `date_field`, `start`, `end`, `without_date`, `overdue`, `q`, `sort`),
+  `untagged`, `date_field`, `start`, `end`, `without_date`, `overdue`, `q`, `sort`,
+  `hide_done_routines`),
   `POST /api/v1/tasks/`, `GET|PATCH|DELETE /api/v1/tasks/{id}`,
   `POST /api/v1/tasks/{id}/complete` (optional `{"completed_date": ...}`),
   `POST /api/v1/tasks/{id}/reopen`, `GET|POST /api/v1/tasks/tags`,

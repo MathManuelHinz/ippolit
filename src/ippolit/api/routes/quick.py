@@ -8,7 +8,10 @@ from fastapi import APIRouter, Depends, Form, HTTPException, status, Query
 
 from ...schemas import ScalarEntryRead, ArrayEntryRead, TaskEntryRead
 from ...services import EntryService, ScalarEntryService, ArrayEntryService, TaskEntryService
+from ...database import db_manager, tasks_db_manager
 from ...models import DataType, DataKind
+from ...services.routine_service import RoutineService, routine_counters
+from ...services.task_service import TaskService, routine_today
 from ...utils import get_current_date
 from ..dependencies import (
     get_entry_service,
@@ -23,7 +26,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/quick", tags=["Quick Entry"])
 
 # Short URL names for data types whose real name is awkward in a URL
-ALIASES = {"dishes": "clean kitchen & dishes"}
+ALIASES: dict = {}
 
 
 def quick_data_type(
@@ -51,7 +54,20 @@ async def quick_entry(
     array_service: ArrayEntryService = Depends(get_array_entry_service),
     task_service: TaskEntryService = Depends(get_task_entry_service)
 ) -> Union[ScalarEntryRead, ArrayEntryRead, TaskEntryRead]:
-    """Add to a data type for today: scalars are incremented, arrays appended to, tasks completed."""
+    """Add to a data type for today: scalars are incremented, arrays appended to, tasks completed.
+    A routine counter ticks the routine's open task, which sets the counter."""
+    if data_type.data_kind == DataKind.BOOLEAN and data_type.name in routine_counters():
+        day = entry_date or routine_today()
+        with tasks_db_manager.session_factory() as tasks_db, db_manager.session_factory() as main_db:
+            routines = RoutineService(tasks_db, main_db)
+            task = routines.open_task(data_type.name)
+            if task is not None and task.routine_day <= day:
+                routines.completion_changed(TaskService(tasks_db).complete(task.id, day), None)
+                logger.info("Quick entry: routine task %s of %s done on %s", data_type.name, task.routine_day, day)
+            else:
+                routines.set_counter(data_type.name, day, True)
+                logger.info("Quick entry: %s on %s done (no open routine task)", data_type.name, day)
+        return TaskEntryRead.model_validate(task_service.get_entry(data_type.id, day))
     entry_date = entry_date or get_current_date()
     if value is None:
         value = form_value

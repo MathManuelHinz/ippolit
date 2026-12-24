@@ -43,9 +43,8 @@ POST http://<PC-IP>:8008/api/v1/quick/caffeine?value=95   # append 95 mg
 
 - scalars (`zp`, `shit_count`, ...): add `value` (default 1)
 - arrays (`caffeine`, `pushups`, `pullups`, ...): append `value` (required), never replace
-- booleans (`shower`, `shave`, ...): set to done
-- `dishes` is a short name for `clean kitchen & dishes` (see `ALIASES` in
-  `src/ippolit/api/routes/quick.py`)
+- booleans (`shower`, `shave`, ...): set to done; for a routine task (see Tasks in the
+  README) this ticks its open task
 
 It uses names instead of IDs and the server's date (Europe/Berlin), so the
 phone never has to format a date or handle JSON and needs no request body.

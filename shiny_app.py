@@ -73,6 +73,9 @@ AUTOMATIC_METRICS = {
     "vacuum_runs", "vacuum_minutes", "vacuum_area",
     "water_litres", "fluid_litres",  # from the drinks logged in the Food tab
 }
+# The yes/no counters of the routine tasks (IPPOLIT_TRACKING_ROUTINES) are set by ticking the task in the
+# Tasks tab (or by an NFC tag), never in the daily form: shown read-only with the automatic values
+AUTOMATIC_METRICS |= {r["counter"] for r in settings.tracking.routines}
 # Automatic values shown as a clock time (hours after midnight, 24.5 = 00:30)
 CLOCK_METRICS = {"sleep_start", "sleep_end"}
 # Automatic values shown without decimals
@@ -3085,30 +3088,8 @@ def server(input: Inputs, output: Outputs, session: Session):
         converted_tasks = {name: {"completed": td.get("completed", False), "exists": td.get("exists", False)} for name, td in tasks.items()}
         boolean_types = [dt for dt in current_data_types
                          if dt.get("data_kind") == "boolean" and dt.get("name") not in AUTOMATIC_METRICS]
-        weekday = selected_date.weekday()  # 0=Mon … 6=Sun
-        is_monday = weekday == 0
-        is_saturday = weekday == 5
-        is_sunday = weekday == 6
-        # First Sunday of the month: day number <= 7
-        is_first_sunday = is_sunday and selected_date.day <= 7
-
-        # Rules: task name (lowercase) -> condition under which it shows for new entries
-        SCHEDULED = {
-            "nails": is_monday,
-            "clean bathroom": is_saturday,
-            "clean sheets and dust of the work station": is_first_sunday,
-            "weekly planning": is_sunday,
-        }
-        # "clean kitchen & dishes" and "daily planning" have no restriction (show every day)
-
-        visible = []
-        for dt in boolean_types:
-            name = dt.get("name")
-            has_existing = converted_tasks.get(name, {}).get("exists", False)
-            condition = SCHEDULED.get(name.lower())
-            if condition is not None and not condition and not has_existing:
-                continue
-            visible.append(dt)
+        # the weekly chores are routine tasks now (AUTOMATIC_METRICS): the rest shows every day
+        visible = boolean_types
 
         if not visible:
             return ui.div()
@@ -3336,24 +3317,6 @@ def server(input: Inputs, output: Outputs, session: Session):
                                 error_count += 1
                 
                 elif kind == "boolean":
-                    # Skip if this task is not shown for this date
-                    weekday = target_date.weekday()
-                    is_monday = weekday == 0
-                    is_saturday = weekday == 5
-                    is_sunday = weekday == 6
-                    is_first_sunday = is_sunday and target_date.day <= 7
-                    SCHEDULED = {
-                        "nails": is_monday,
-                        "clean bathroom": is_saturday,
-                        "clean sheets and dust of the work station": is_first_sunday,
-                        "weekly planning": is_sunday,
-                    }
-                    condition = SCHEDULED.get(name.lower())
-                    current_tasks = daily_data().get("tasks", {})
-                    has_existing = current_tasks.get(name, {}).get("exists", False)
-                    if condition is not None and not condition and not has_existing:
-                        continue
-
                     input_id = re.sub(r'[^a-zA-Z0-9_]', '_', f"boolean_{name}")
                     if hasattr(input, input_id):
                         completed = getattr(input, input_id)()
@@ -4701,6 +4664,7 @@ def server(input: Inputs, output: Outputs, session: Session):
             "untagged": "true" if input.task_untagged() else None,
             "q": (input.task_search() or "").strip() or None,
             "sort": input.task_sort(),
+            "hide_done_routines": "true",  # a done routine task never shows
         }
         if period == "overdue":
             params["overdue"] = "true"

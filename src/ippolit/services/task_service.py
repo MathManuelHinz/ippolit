@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, List, Optional, Sequence
 
 from sqlalchemy import and_, func, or_
@@ -31,6 +31,15 @@ def _now() -> datetime:
 
 def today() -> date:
     return date.today()
+
+
+# Routine tasks (see routine_service): their day starts at this hour, so 01:30 still counts for the day before
+ROUTINE_DAY_START_HOUR = 4
+
+
+def routine_today(now: Optional[datetime] = None) -> date:
+    """The day it is for the routines: before ROUTINE_DAY_START_HOUR it is still the day before."""
+    return ((now or datetime.now()) - timedelta(hours=ROUTINE_DAY_START_HOUR)).date()
 
 
 class TaskService:
@@ -114,10 +123,12 @@ class TaskService:
 
     def create(self, title: str, notes: Optional[str] = None, tags: Sequence[str] = (),
                planned_date: Optional[date] = None, due_date: Optional[date] = None,
-               completed_date: Optional[date] = None) -> Task:
+               completed_date: Optional[date] = None, routine: Optional[str] = None,
+               routine_day: Optional[date] = None) -> Task:
         now = _now()
         task = Task(title=title.strip(), notes=(notes or "").strip() or None, planned_date=planned_date,
-                    due_date=due_date, completed_date=completed_date, created_at=now, updated_at=now)
+                    due_date=due_date, completed_date=completed_date, routine=routine, routine_day=routine_day,
+                    created_at=now, updated_at=now)
         task.tags = self._tags_for(tags)
         self.db.add(task)
         self.db.commit()
@@ -144,7 +155,9 @@ class TaskService:
         return task
 
     def complete(self, task_id: int, on: Optional[date] = None) -> Task:
-        return self.update(task_id, {"completed_date": on or today()})
+        if on is None:
+            on = routine_today() if self.get(task_id).routine else today()
+        return self.update(task_id, {"completed_date": on})
 
     def reopen(self, task_id: int) -> Task:
         return self.update(task_id, {"completed_date": None})
@@ -156,14 +169,15 @@ class TaskService:
     def search(self, status: str = "open", tags: Sequence[str] = (), tag_mode: str = "any",
                untagged: bool = False, date_field: Optional[str] = None, start: Optional[date] = None,
                end: Optional[date] = None, without_date: bool = False, text: Optional[str] = None,
-               sort: str = "auto") -> List[Task]:
+               sort: str = "auto", hide_done_routines: bool = False) -> List[Task]:
         """Tasks matching all given filters.
 
         status: open, done or all. tags: any (default) or all of them (tag_mode); untagged
         adds the tasks without any tag. date_field (planned, due, completed) with start
         and/or end (inclusive), or planned_or_due (one of the two in the range); without_date
         also keeps the tasks that have no such date.
-        text: in title or notes, case ignored.
+        text: in title or notes, case ignored. hide_done_routines: leave out routine tasks that
+        are done, whatever the other filters (the website never shows them).
         sort auto: open tasks by their planned or due date, whichever comes first (tasks
         without a date last), done tasks by completion, newest first.
         """
@@ -178,6 +192,8 @@ class TaskService:
             query = query.filter(Task.completed_date.is_(None))
         elif status == "done":
             query = query.filter(Task.completed_date.is_not(None))
+        if hide_done_routines:
+            query = query.filter(or_(Task.routine.is_(None), Task.completed_date.is_(None)))
 
         if tags or untagged:
             tag_ids = []
@@ -255,4 +271,7 @@ def sort_tasks(tasks: List[Task], sort: str = "auto") -> List[Task]:
 
 
 def is_overdue(task: Task, on: Optional[date] = None) -> bool:
-    return task.completed_date is None and task.due_date is not None and task.due_date < (on or today())
+    """Open and past its due date (a routine task's day lasts until 04:00)."""
+    if on is None:
+        on = routine_today() if task.routine else today()
+    return task.completed_date is None and task.due_date is not None and task.due_date < on

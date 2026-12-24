@@ -98,6 +98,7 @@ class TaskRead(BaseModel):
     due_date: Optional[date] = None
     completed_date: Optional[date] = None
     done: bool
+    routine: Optional[str] = Field(None, description="Routine task: the yes/no counter it ticks (made automatically)")
     overdue: bool = Field(..., description="Open and the due date has passed")
     created_at: datetime = Field(..., description="UTC")
     updated_at: datetime = Field(..., description="UTC")

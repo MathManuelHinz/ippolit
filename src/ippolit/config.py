@@ -303,6 +303,12 @@ class TrackingSettings(BaseSettings):
         default_factory=lambda: ["shit_count"],
         description="Scalars the website charts as 0 on days without a value"
     )
+    routines: List[Dict[str, str]] = Field(
+        default_factory=list,
+        description='Tasks created automatically, each with a yes/no counter of its name (see '
+                    'ippolit.services.routine_service), e.g. '
+                    '[{"counter": "plants", "title": "Water plants", "every": "daily"}]; every: daily or a weekday'
+    )
 
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_TRACKING_", env_file=".env", extra="ignore")
 
