@@ -637,8 +637,16 @@ stream of the Miele API.
   (`device`, `day`, `count`) adds it as an ordinary run, marked `manual`, without a
   program or energy figure; the daily values then follow from it. `washer_runs` and
   `dryer_runs` are never written directly, because the sync overwrites them.
-- **Laundry tab:** current state of both machines, runs per day or week, energy,
-  and a table of all runs.
+- **Current state:** `GET /api/v1/laundry/devices` gives each machine's status,
+  program, phase, `remaining_minutes` and `received_at` (UTC) of its last report.
+  While a program runs (not while paused) `estimated_end` is when it should be
+  ready: `received_at` plus the remaining time, as local time with its offset
+  (`2026-12-25T16:40:00+01:00`), otherwise `null`. It is counted from the report,
+  not from now, and `stale` is `true` when that report is over 5 minutes old (the
+  machine stopped answering), so an old estimate is never passed off as fresh.
+- **Laundry tab:** current state of both machines (for a running program e.g.
+  "Cottons · Spin · ready about 16:40 (in 25 min)"), runs per day or week,
+  energy, and a table of all runs.
 - **By hand:** `python -m ippolit.collectors.miele` prints what the machines
   report; `--watch` records in the foreground.
 

@@ -46,9 +46,15 @@ class LaundryDevice(BaseModel):
     status: Optional[str] = None
     program: Optional[str] = None
     phase: Optional[str] = None
-    remaining_minutes: Optional[int] = None
+    remaining_minutes: Optional[int] = Field(None, description="As the machine reported it at received_at")
     door_open: Optional[bool] = None
+    estimated_end: Optional[datetime] = Field(
+        None, description="When the running program should end: received_at + the remaining time, "
+        "local time with its UTC offset (e.g. 2026-12-25T16:40:00+01:00). None unless a program is "
+        "running with time left (not while paused). Counted from the report, not from now")
     received_at: datetime = Field(..., description="UTC")
+    stale: bool = Field(False, description="The report is over 5 minutes old (the machine stopped "
+                        "answering), so status and estimated_end may be out of date")
 
 
 class LaundryDevices(BaseModel):

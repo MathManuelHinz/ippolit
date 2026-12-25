@@ -869,6 +869,74 @@ class LaundryManualRunsTest(unittest.TestCase):
         self.assertEqual(status, 422)
 
 
+def _miele_device(kind, status, status_text, remaining=None, program="Cottons", phase="Main wash"):
+    """A machine as the Miele API (or miele.local_device) describes it."""
+    return {"ident": {"type": {"value_raw": kind, "value_localized": ""},
+                      "deviceIdentLabel": {"techType": "TEST"}},
+            "state": {"status": {"value_raw": status, "value_localized": status_text},
+                      "ProgramID": {"value_raw": 1, "value_localized": program},
+                      "programPhase": {"value_raw": 2, "value_localized": phase},
+                      "remainingTime": remaining, "signalDoor": False}}
+
+
+class LaundryEstimatedEndTest(unittest.TestCase):
+    """The estimated end of a running program: the reported remaining time, counted from the report."""
+
+    RECEIVED = datetime(2026, 12, 25, 15, 15, 30, 123456)  # naive UTC, as miele.current keeps it
+
+    def setUp(self):
+        from ippolit.collectors import miele
+        self.miele = miele
+        self.saved = dict(miele.current)
+        miele.current.clear()
+
+    def tearDown(self):
+        self.miele.current.clear()
+        self.miele.current.update(self.saved)
+
+    def test_running_program_ends_after_the_remaining_time(self):
+        end = self.miele.estimated_end(self.miele.RUNNING, 25 * 60, self.RECEIVED)
+        self.assertIsNotNone(end.utcoffset())  # aware, in the local zone
+        self.assertEqual(end.utcoffset(), end.astimezone().utcoffset())
+        self.assertEqual(end.astimezone(timezone.utc).replace(tzinfo=None),
+                         datetime(2026, 12, 25, 15, 40, 30))  # whole seconds
+        # rinse hold counts down too
+        self.assertIsNotNone(self.miele.estimated_end(self.miele.RINSE_HOLD, 60, self.RECEIVED))
+
+    def test_no_end_unless_running_with_time_left(self):
+        for status, remaining in [(self.miele.RUNNING, None), (self.miele.RUNNING, 0),
+                                  (self.miele.PAUSE, 600), (self.miele.END_PROGRAMMED, 600),
+                                  (1, 600), (self.miele.NOT_CONNECTED, 600), (None, 600)]:
+            self.assertIsNone(self.miele.estimated_end(status, remaining, self.RECEIVED), (status, remaining))
+
+    def test_counted_from_the_report_not_from_now(self):
+        old = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)
+        end = self.miele.estimated_end(self.miele.RUNNING, 30 * 60, old)
+        self.assertLess(end, datetime.now(timezone.utc))  # in the past, not moved along
+        self.assertTrue(self.miele.report_is_stale(old))
+        self.assertFalse(self.miele.report_is_stale(old, now=old + timedelta(minutes=4)))
+        self.assertTrue(self.miele.report_is_stale(old, now=old + timedelta(minutes=6)))
+
+    def test_devices_endpoint(self):
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        self.miele.current["w"] = {"received_at": now - timedelta(seconds=40),
+                                   "device": _miele_device(1, 5, "In use", [1, 5])}
+        self.miele.current["d"] = {"received_at": now - timedelta(minutes=20),
+                                   "device": _miele_device(2, 1, "Off", None, "Minimum iron", "Anti-crease")}
+        status, body = call("GET", "/laundry/devices")
+        self.assertEqual(status, 200)
+        devices = {d["device"]: d for d in body["devices"]}
+        washer, dryer = devices["washer"], devices["dryer"]
+        self.assertEqual(washer["remaining_minutes"], 65)
+        end = datetime.fromisoformat(washer["estimated_end"])
+        self.assertIsNotNone(end.utcoffset())  # ISO with the local UTC offset
+        expected = (now - timedelta(seconds=40) + timedelta(minutes=65)).replace(microsecond=0)
+        self.assertEqual(end.astimezone(timezone.utc).replace(tzinfo=None), expected)
+        self.assertFalse(washer["stale"])
+        self.assertIsNone(dryer["estimated_end"])
+        self.assertTrue(dryer["stale"])
+
+
 class FakeAppliance:
     """A stand-in Miele appliance: the commissioning gate and one signed, encrypted read."""
 

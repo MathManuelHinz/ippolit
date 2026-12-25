@@ -40,6 +40,7 @@ async def get_devices() -> LaundryDevices:
         device = entry["device"]
         state = device.get("state") or {}
         remaining = miele.hours_minutes_seconds(state.get("remainingTime"))
+        status_raw = (state.get("status") or {}).get("value_raw")
         result.append(LaundryDevice(
             device_id=device_id,
             device=miele.device_kind(device),
@@ -49,7 +50,9 @@ async def get_devices() -> LaundryDevices:
             phase=miele.field_text(state.get("programPhase")),
             remaining_minutes=remaining // 60 if remaining else None,
             door_open=state.get("signalDoor"),
+            estimated_end=miele.estimated_end(status_raw, remaining, entry["received_at"]),
             received_at=entry["received_at"],
+            stale=miele.report_is_stale(entry["received_at"]),
         ))
     return LaundryDevices(watching=bool(miele.current), devices=result)
 

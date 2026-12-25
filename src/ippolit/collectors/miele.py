@@ -269,6 +269,27 @@ def hours_minutes_seconds(hours_minutes: Any) -> Optional[int]:
     return None
 
 
+def estimated_end(status: Any, remaining_seconds: Optional[int],
+                  received_at: datetime) -> Optional[datetime]:
+    """When a running program should end: the remaining time the machine reported, counted
+    from when that report was received (naive UTC), as an aware time in the local zone.
+
+    None unless the program is running (or holds before the last rinse) with time left: a
+    paused program does not count down, and a finished or switched-off machine has no end.
+    It is counted from the report, never from now, so an old report gives an end in the past
+    rather than one that keeps moving; see `report_is_stale`."""
+    if status not in (RUNNING, RINSE_HOLD) or not remaining_seconds:
+        return None
+    end = received_at.replace(tzinfo=timezone.utc) + timedelta(seconds=remaining_seconds)
+    return end.astimezone().replace(microsecond=0)
+
+
+def report_is_stale(received_at: datetime, now: Optional[datetime] = None) -> bool:
+    """Whether the last report of a machine (naive UTC) is older than STALE. The machines are
+    read every LOCAL_POLL seconds, so an older one means the machine stopped answering."""
+    return (now or _now()) - received_at > STALE
+
+
 def device_kind(device: Dict[str, Any]) -> str:
     device_type = (device.get("ident") or {}).get("type") or {}
     return DEVICE_KINDS.get(device_type.get("value_raw")) or device_type.get("value_localized") or "unknown"

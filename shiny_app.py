@@ -1550,6 +1550,31 @@ def laundry_table(runs: List[Dict[str, Any]]) -> pd.DataFrame:
                                        "Energy (kWh)", "Water (l)", "End"])
 
 
+def laundry_device_details(device: Dict[str, Any], now: Optional[datetime] = None) -> List[str]:
+    """Program, phase and when a running program should be ready, from GET /laundry/devices:
+    ["Cottons", "Spin", "ready about 16:40 (in 25 min)"]. The end is the API's estimated_end
+    (local time with offset); an old report says so instead of promising a time."""
+    now = now or datetime.now().astimezone()
+    details = [x for x in [device.get("program"), device.get("phase")] if x]
+    end_text = device.get("estimated_end")
+    if end_text:
+        end = datetime.fromisoformat(end_text).astimezone()
+        left = (end - now).total_seconds()
+        if left > 0:
+            ready = f"ready about {end:%H:%M} (in {_span_text(left)})"
+        else:
+            ready = f"should be ready by now (about {end:%H:%M})"
+        details.append(ready)
+    elif device.get("remaining_minutes"):
+        minutes = device["remaining_minutes"]
+        details.append(f"{minutes // 60}:{minutes % 60:02d} h left")
+    if device.get("stale"):
+        received = _local(device.get("received_at"))
+        details.append(f"last report {received:%H:%M}, may be out of date" if received
+                       else "may be out of date")
+    return details
+
+
 def _span_text(seconds: Optional[float]) -> str:
     """A length of time for people: 45 s, 12 min, 3:05 h, 2 d 4 h."""
     if seconds is None:
@@ -3995,11 +4020,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         blocks = []
         for device in sorted(data["devices"], key=lambda d: list(LAUNDRY_COLORS).index(d["device"])
                              if d["device"] in LAUNDRY_COLORS else 99):
-            details = [x for x in [
-                device.get("program"), device.get("phase"),
-                f"{device['remaining_minutes'] // 60}:{device['remaining_minutes'] % 60:02d} h left"
-                if device.get("remaining_minutes") else None,
-            ] if x]
+            details = laundry_device_details(device)
             color = LAUNDRY_COLORS.get(device["device"], KOVAAKS_OTHER_COLOR)
             blocks.append(ui.div(
                 ui.tags.strong(LAUNDRY_NAMES.get(device["device"], device["device"]),
