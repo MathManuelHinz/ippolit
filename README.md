@@ -700,6 +700,39 @@ python -m ippolit.collectors.miele_local keys
   (tiehfood/ha-miele-at-lan, akappner/MieleRESTServer, droman42/asyncmiele), so a
   firmware update can break it.
 
+### Desktop pop-up when a run ends
+
+`scripts/laundry_notify.py` runs on the desktop (not in the container, which gets no
+access to the session bus). It asks `GET /api/v1/laundry/runs` every 30 seconds and
+calls `notify-send` once for each run that newly ended: title "Dryer finished" (or
+"Washer stopped" with the end status, if the program did not run to its end), body
+program, duration and end time. The pop-up has normal urgency but never expires, so it
+is still there after a minute away. Runs under 5 minutes and runs recorded by hand are
+left out. Announced run ids are kept in `~/.local/state/ippolit/laundry-notify.json`;
+on the first start nothing that already ended is announced, and after a restart only
+runs that ended in the last 3 hours (`--max-age`). Only the standard library is used.
+
+```ini
+# ~/.config/systemd/user/laundry-notify.service
+[Unit]
+Description=Desktop pop-up when the washer or dryer finishes
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 /path/to/ippolit/scripts/laundry_notify.py
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=graphical-session.target
+```
+
+`systemctl --user enable --now laundry-notify`. The desktop session has to import its
+environment into the user manager (`systemctl --user show-environment` must list
+`DBUS_SESSION_BUS_ADDRESS` and `WAYLAND_DISPLAY`). `--test` shows one labelled test
+pop-up, `--once` checks once, `--api` points to another ippolit.
+
 ## Tasks
 
 To-dos in a separate database `tasks.db` (not in git; created at API startup and
