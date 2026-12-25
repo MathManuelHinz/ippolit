@@ -275,6 +275,28 @@ class FoodApiTest(unittest.TestCase):
         plan = call("GET", "/food/plan", day=monday.isoformat())[1]
         self.assertEqual((plan["missing"], plan["plan"][0]["logged"]["time"]), (2, "08:00"))
         self.assertFalse(call("GET", "/food/plan", day=(monday + timedelta(days=5)).isoformat())[1]["weekday"])
+    def test_entries_after_midnight_are_the_latest_of_the_day(self):
+        """An entry at 00:30 belongs to the day before (the day rule) and is the newest entry of that day."""
+        day = (TODAY - timedelta(days=TODAY.weekday()) - timedelta(days=42)).isoformat()  # an empty Monday
+        latte = next(i for i in call("GET", "/food/items")[1]["items"] if i["name"] == "Huel Black: Caffè Latte")["id"]
+
+        def add(body):
+            entry = call("POST", "/food/entries", {"day": day, **body})[1]
+            self.addCleanup(call, "DELETE", f"/food/entries/{entry['id']}")
+            return entry
+
+        late = add({"item_id": latte, "time": "00:30"})
+        evening = add({"item_id": latte, "time": "21:00"})
+        morning = add({"item_id": latte, "time": "08:00"})
+        untimed = add({"free_text": "snack"})
+        found = call("GET", "/food/entries", start=day, end=day)[1]["entries"]
+        self.assertEqual([e["id"] for e in found], [untimed["id"], late["id"], evening["id"], morning["id"]])
+        self.assertEqual({(e["day"], e["time"]) for e in found if e["id"] == late["id"]}, {(day, "00:30")})
+        # the plan takes the entries in the order of the day: the 00:30 entry is the last one
+        call("DELETE", f"/food/entries/{morning['id']}")
+        plan = call("GET", "/food/plan", day=day)[1]
+        self.assertEqual(plan["plan"][0]["logged"]["time"], "21:00")
+
     def test_meal_parts(self):
         items = {i["name"]: i for i in call("GET", "/food/items")[1]["items"]}
         tofu, carrots, pot, cous = (items[n]["id"] for n in ("Chickpea tofu (oven)", "Carrots (oven)", "Potatoes (air fryer)", "Couscous"))

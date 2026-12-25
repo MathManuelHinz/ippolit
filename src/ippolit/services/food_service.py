@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Protocol
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..day import DAY_START as SHARED_DAY_START, day_of
+from ..day import DAY_START as SHARED_DAY_START, day_of, time_sort_key, time_sort_sql
 from ..models import FoodEntry, FoodItem, FoodItemPart
 
 # Like a weighing, something eaten before 04:00 counts for the previous day (the shared day rule)
@@ -394,7 +394,8 @@ class FoodService:
         Each entry counts once, so a food planned twice needs two entries."""
         by_name = self._by_name()
         items = [by_name[n.casefold()] for n in WEEKDAY_PLAN if n.casefold() in by_name]
-        entries = sorted(self.search(day, day), key=lambda e: (e.time or "", e.id))
+        # in the order of the day: a time before the day start (after midnight) comes last
+        entries = sorted(self.search(day, day), key=lambda e: (time_sort_key(e.time), e.id))
         used: set = set()
 
         def take(item_id: int) -> Optional[FoodEntry]:
@@ -470,7 +471,8 @@ class FoodService:
             query = query.filter(func.lower(func.coalesce(FoodEntry.free_text, "")).like(like)
                                  | func.lower(func.coalesce(FoodItem.name, "")).like(like)
                                  | func.lower(func.coalesce(FoodEntry.notes, "")).like(like))
-        return query.order_by(FoodEntry.day.desc(), func.coalesce(FoodEntry.time, "99:99").desc(),
+        # newest first; within a day a time after midnight is the latest, entries without a time first
+        return query.order_by(FoodEntry.day.desc(), time_sort_sql(FoodEntry.time, "99:99").desc(),
                               FoodEntry.id.desc()).all()
 
 

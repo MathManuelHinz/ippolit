@@ -64,6 +64,32 @@ class DayRuleTest(unittest.TestCase):
         self.assertEqual(day.day_of_utc(start - timedelta(seconds=1)), CHRISTMAS)
 
 
+class TimeSortKeyTest(unittest.TestCase):
+    """Within a day, a clock time before the day start (after midnight) is the latest of the day."""
+
+    def test_after_midnight_is_shifted_to_the_end(self):
+        self.assertEqual(day.time_sort_key("00:30"), "24:30")
+        self.assertEqual(day.time_sort_key("03:59"), "27:59")
+        self.assertEqual(day.time_sort_key("04:00"), "04:00")
+        self.assertEqual(day.time_sort_key("23:59"), "23:59")
+        times = ["00:30", "21:00", "04:00", "03:59", "12:15"]
+        self.assertEqual(sorted(times, key=day.time_sort_key), ["04:00", "12:15", "21:00", "00:30", "03:59"])
+
+    def test_missing_time(self):
+        self.assertEqual(day.time_sort_key(None), "")
+        self.assertEqual(day.time_sort_key("", "99:99"), "99:99")
+
+    def test_sql_matches_python(self):
+        from sqlalchemy import create_engine, literal, null, select
+        engine = create_engine("sqlite://")
+        with engine.connect() as conn:
+            for t in ("00:00", "00:30", "03:59", "04:00", "12:15", "23:59", "", None):
+                value = null() if t is None else literal(t)
+                got = conn.execute(select(day.time_sort_sql(value, "99:99"))).scalar()
+                self.assertEqual(got, day.time_sort_key(t, "99:99"), t)
+        engine.dispose()
+
+
 class EveryoneUsesTheRuleTest(unittest.TestCase):
     """The modules that had their own copy of the 04:00 rule now follow the shared one."""
 

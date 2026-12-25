@@ -14,10 +14,13 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 
+from sqlalchemy import case, func
+
 from .config import settings
 
 DAY_START_HOUR: int = settings.tracking.day_start_hour
 DAY_START = timedelta(hours=DAY_START_HOUR)
+DAY_START_HHMM = f"{DAY_START_HOUR:02d}:00"
 
 
 def day_of(moment: datetime) -> date:
@@ -45,3 +48,25 @@ def day_start_utc(day: date) -> datetime:
     """The naive UTC time at which `day` begins (DAY_START_HOUR local)."""
     local = datetime.combine(day, time()).astimezone() + DAY_START
     return local.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def time_sort_key(hhmm: Optional[str], missing: str = "") -> str:
+    """A sort key for a clock time ("HH:MM") within a day: a time before DAY_START_HOUR belongs to the
+    end of the day, so it is shifted by 24 hours ("00:30" -> "24:30", after "23:59"). A missing or
+    empty time gives `missing`."""
+    if not hhmm:
+        return missing
+    if hhmm < DAY_START_HHMM:
+        return f"{int(hhmm[:2]) + 24:02d}{hhmm[2:]}"
+    return hhmm
+
+
+def time_sort_sql(column, missing: str = ""):
+    """The SQL form of time_sort_key for an "HH:MM" column, for ORDER BY."""
+    if DAY_START_HOUR == 0:
+        return func.coalesce(func.nullif(column, ""), missing)
+    late_hour = case({f"{h:02d}": f"{h + 24:02d}" for h in range(DAY_START_HOUR)},
+                     value=func.substr(column, 1, 2))
+    return case((func.coalesce(column, "") == "", missing),
+                (column < DAY_START_HHMM, late_hour.concat(func.substr(column, 3))),
+                else_=column)
