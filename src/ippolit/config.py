@@ -300,6 +300,10 @@ class TrackingSettings(BaseSettings):
     """Personal tracking rules that name the user's own variables. They live in .env (not in the
     repository), e.g. IPPOLIT_TRACKING_DAILY_DEFAULTS='{"my_medication": 1}'."""
 
+    day_start_hour: int = Field(
+        default=4, ge=0, le=23,
+        description="Hour at which a tracking day starts (see ippolit.day): before it, it is still the day before"
+    )
     daily_defaults: Dict[str, float] = Field(
         default_factory=dict,
         description="Scalars written with this value on every day without one (e.g. a daily medication)"

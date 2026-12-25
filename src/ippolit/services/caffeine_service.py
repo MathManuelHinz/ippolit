@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
+from ..day import DAY_START_HOUR as SHARED_DAY_START_HOUR
 from ..models import DataType, ScalarEntry
 from ..models.food import FoodEntry
 
@@ -43,8 +44,8 @@ KA_PER_H = 5.0
 BAND_HALF_LIFE_H = (3.0, 8.0)
 # Body weight used when nothing was ever logged
 DEFAULT_WEIGHT_KG = 70.0
-# A dose logged before this hour counts for the day before (like the food diary)
-DAY_START_HOUR = 4
+# A dose logged before this hour counts for the day before (like the food diary; ippolit.day)
+DAY_START_HOUR = SHARED_DAY_START_HOUR
 
 
 @dataclass

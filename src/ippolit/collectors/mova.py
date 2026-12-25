@@ -33,7 +33,6 @@ import os
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
-from datetime import time as dtime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -42,6 +41,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..day import day_of_utc, day_start_utc
 from ..database import vacuum_db_manager
 from ..models import DataKind, VacuumRun, VacuumState, VacuumWatch
 from .daily import write_daily_values
@@ -81,8 +81,6 @@ POLL = 60
 RETRY_MIN, RETRY_MAX = 60, 600
 DEVICES_EVERY = 3600
 
-# Like a weighing, something before 04:00 counts for the previous day
-DAY_START = timedelta(hours=4)
 # A run counts with at least this much cleaning time or area (not a start by mistake)
 MIN_MINUTES, MIN_AREA = 2, 1
 # Without an update for this long, a run is closed at its last report
@@ -249,8 +247,8 @@ def _now() -> datetime:
 
 
 def _day(utc: datetime) -> date:
-    """Local day of a naive UTC time, starting at 04:00."""
-    return (utc.replace(tzinfo=timezone.utc).astimezone() - DAY_START).date()
+    """Local day of a naive UTC time, starting at 04:00 (ippolit.day)."""
+    return day_of_utc(utc)
 
 
 def _whole(value: Any) -> Optional[int]:
@@ -366,8 +364,7 @@ def process(device_id: str, props: Dict[str, Any], now: Optional[datetime] = Non
 # Days the collector watched
 
 def _local_day_start(day: date) -> datetime:
-    local = datetime.combine(day, dtime()).astimezone() + DAY_START
-    return local.astimezone(timezone.utc).replace(tzinfo=None)
+    return day_start_utc(day)
 
 
 def watched_enough(day: date, seconds: int, now: datetime) -> bool:

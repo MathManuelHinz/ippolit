@@ -30,7 +30,6 @@ import time
 import webbrowser
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from datetime import time as dtime   # the module `time` is imported above for time.time()
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 from urllib.parse import parse_qs, urlencode, urlparse
@@ -40,6 +39,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..day import DAY_START, day_of_utc, day_start_utc
 from ..database import laundry_db_manager
 from ..models import DataKind, LaundryRun, LaundryState, LaundryWatch
 from . import miele_local
@@ -66,8 +66,6 @@ ACTIVE = {RUNNING, PAUSE, RINSE_HOLD}
 NO_TEMPERATURE = -32768
 DEVICE_KINDS = {1: "washer", 2: "dryer"}
 
-# Like a weighing, something before 04:00 counts for the previous day
-DAY_START = timedelta(hours=4)
 # Shorter runs (e.g. started by mistake and cancelled) are not counted
 MIN_RUN = timedelta(minutes=5)
 # Without an update for this long, the end of a run is estimated from its remaining time
@@ -255,8 +253,8 @@ def _now() -> datetime:
 
 
 def _day(utc: datetime) -> date:
-    """Local day of a naive UTC time, starting at 04:00."""
-    return (utc.replace(tzinfo=timezone.utc).astimezone() - DAY_START).date()
+    """Local day of a naive UTC time, starting at 04:00 (ippolit.day)."""
+    return day_of_utc(utc)
 
 
 def field_text(field: Any) -> Optional[str]:
@@ -571,8 +569,7 @@ def run_local_forever() -> None:
 
 def _local_day_start(day: date) -> datetime:
     """The naive UTC time at which `day` begins (04:00 local)."""
-    local = datetime.combine(day, dtime()).astimezone() + DAY_START
-    return local.astimezone(timezone.utc).replace(tzinfo=None)
+    return day_start_utc(day)
 
 
 def watched_enough(day: date, seconds: int, now: datetime) -> bool:

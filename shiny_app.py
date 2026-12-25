@@ -23,6 +23,7 @@ import re
 import requests
 
 from ippolit.config import settings
+from ippolit.day import DAY_START, current_day, day_of
 #from google_auth_oauthlib.flow import InstalledAppFlow # TODO: Add google health support
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Dict, List, Optional, Any, Tuple
@@ -121,7 +122,7 @@ KOVAAKS_OTHER_COLOR = "#898781"
 LAUNDRY_COLORS = {"washer": "#2a78d6", "dryer": "#eb6834"}
 LAUNDRY_NAMES = {"washer": "Washer", "dryer": "Dryer"}
 # Runs that start before 04:00 count for the previous day (like the daily values)
-LAUNDRY_DAY_START = timedelta(hours=4)
+LAUNDRY_DAY_START = DAY_START
 # Shorter runs (started by mistake and cancelled) are listed but not counted, like in washer_runs
 LAUNDRY_MIN_RUN_MINUTES = 5
 # 3D printer tab: colours of a job by how it ended; jobs shorter than this are listed but not counted
@@ -944,7 +945,7 @@ def _played_at(runs: List[Dict[str, Any]]) -> List[datetime]:
 
 
 KOVAAKS_DAY_MARKS_LIMIT = 3  # day measures are drawn for up to this many challenges at once
-KOVAAKS_DAY_START = timedelta(hours=4)  # days start at 04:00, as in the API
+KOVAAKS_DAY_START = DAY_START  # days start at 04:00, as in the API (ippolit.day)
 
 
 def _day_start(day: str) -> datetime:
@@ -1341,7 +1342,7 @@ def get_all_dates_from_database() -> List[date]:
                 # Try to get a summary for a range and extract dates
                 # Since we don't have a direct "get all dates" endpoint,
                 # we'll try a different approach - check recent dates
-                current = date.today()
+                current = current_day()
                 for days_back in range(365):  # Check last year
                     check_date = current - timedelta(days=days_back)
                     try:
@@ -2028,7 +2029,7 @@ def _set_initial_date_empty(tag: Any) -> None:
 
 def optional_date(input_id: str, label: str, value: Optional[str] = None) -> ui.Tag:
     """A date input that may stay empty, with a small button that empties it again."""
-    tag = ui.input_date(input_id, label, value=value or date.today(), weekstart=1)
+    tag = ui.input_date(input_id, label, value=value or current_day(), weekstart=1)
     if not value:
         _set_initial_date_empty(tag)
     return ui.div(
@@ -2168,7 +2169,7 @@ FOOD_FREE = "free"  # the "Other (free text)" choice of the food select
 
 def food_today() -> date:
     """The food day: like a weighing, something eaten before 04:00 counts for the previous day."""
-    return (datetime.now() - timedelta(hours=4)).date()
+    return current_day()
 
 
 # Headings of the food groups in the Log food card, in this order (see food_group)
@@ -2291,7 +2292,7 @@ def sym_entry_row(entry: Dict[str, Any], today: date) -> ui.Tag:
 
 def car_day(utc_text: str) -> date:
     """Local day of an API time, starting at 04:00 like the daily car values."""
-    return (_local(utc_text) - timedelta(hours=4)).date()
+    return day_of(_local(utc_text))
 
 
 def build_car_chart(readings: List[Dict[str, Any]], distance: Dict[date, float], charged: Dict[date, bool],
@@ -2364,7 +2365,7 @@ app_ui = ui.page_navbar(
                 ui.input_date(
                     "selected_date",
                     "Select Date:",
-                    value=date.today(),
+                    value=current_day(),
                     min=date(2020, 1, 1),
                     max=date(2030, 12, 31)
                 ),
@@ -2447,8 +2448,8 @@ app_ui = ui.page_navbar(
                     ),
                     ui.panel_conditional(
                         "input.task_period === 'custom'",
-                        ui.input_date_range("task_range", None, start=date.today(),
-                                            end=date.today() + timedelta(days=30), weekstart=1),
+                        ui.input_date_range("task_range", None, start=current_day(),
+                                            end=current_day() + timedelta(days=30), weekstart=1),
                     ),
                     ui.hr(),
                     ui.input_select("task_sort", "Order:", choices=TASK_SORTS, selected="auto"),
@@ -2499,7 +2500,7 @@ app_ui = ui.page_navbar(
                         ui.input_text("food_time", "Time:", placeholder="now"),
                         col_widths=[6, 6],
                     ),
-                    ui.input_date("food_day", "Day:", value=date.today(), weekstart=1),
+                    ui.input_date("food_day", "Day:", value=current_day(), weekstart=1),
                     ui.input_text("food_notes", None, placeholder="Notes (optional)", width="100%"),
                     ui.input_action_button("food_log", "Log", class_="btn-primary"),
                     ui.output_text("food_log_status"),
@@ -2518,8 +2519,8 @@ app_ui = ui.page_navbar(
                 ),
                 ui.panel_conditional(
                     "input.food_period === 'custom'",
-                    ui.input_date_range("food_range", None, start=date.today() - timedelta(days=30),
-                                        end=date.today(), weekstart=1),
+                    ui.input_date_range("food_range", None, start=current_day() - timedelta(days=30),
+                                        end=current_day(), weekstart=1),
                 ),
                 ui.output_ui("food_entry_list"),
                 fillable=False,
@@ -2698,8 +2699,8 @@ app_ui = ui.page_navbar(
         ui.layout_columns(
             ui.card(
                 ui.card_header("Caffeine Model"),
-                ui.input_date("caf_start", "From:", value=date.today() - timedelta(days=2)),
-                ui.input_date("caf_end", "To:", value=date.today()),
+                ui.input_date("caf_start", "From:", value=current_day() - timedelta(days=2)),
+                ui.input_date("caf_end", "To:", value=current_day()),
                 ui.input_numeric("caf_half_life", "Half-life (hours):", value=4.5,
                                  min=1.0, max=12.0, step=0.5),
                 ui.help_text("Caffeine leaves the body at very different speeds. 4.5 h is the "
@@ -3508,7 +3509,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         data_type_id = dt_info.get("id")
         unit = dt_info.get("unit", "")
 
-        end_date = date.today()
+        end_date = current_day()
         start_date = date(2020, 1, 1) if days == 0 else end_date - timedelta(days=days - 1)
 
         plot_dates = []
@@ -3881,7 +3882,7 @@ def server(input: Inputs, output: Outputs, session: Session):
     @reactive.event(input.kovaaks_goal_end)
     def _end_goal():
         goal_id = int(input.kovaaks_goal_end()["value"])
-        today = (datetime.now() - KOVAAKS_DAY_START).date()
+        today = current_day()
         ok, result = api.kovaaks_goal_request("PATCH", f"/{goal_id}", {"ended_on": today.isoformat()})
         kovaaks_goal_note.set((ok, "Focus ended; it stays in the history and on the chart." if ok
                                else f"Not ended: {result}"))
@@ -4694,7 +4695,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         if period == "overdue":
             params["overdue"] = "true"
         elif period != "any":
-            start, end = task_period_range(period, date.today(), input.task_range())
+            start, end = task_period_range(period, current_day(), input.task_range())
             params.update({
                 "date_field": input.task_date_field(),
                 "start": start.isoformat() if start else None,
@@ -4724,7 +4725,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         tasks = result["tasks"]
         if not tasks:
             return ui.p("No tasks match the filter.", class_="text-muted")
-        today = date.today()
+        today = current_day()
         colors = tag_colors()
         if input.task_sort() != "auto":
             return ui.div(*[task_row(t, colors, today) for t in tasks])
@@ -4931,11 +4932,15 @@ def server(input: Inputs, output: Outputs, session: Session):
     @reactive.effect
     def set_todays_dates():
         """app_ui is built once when the app starts, so its date defaults are that day's: set today's
-        date for every new session (runs once, it reads no reactive value)."""
+        date for every new session (runs once, it reads no reactive value). Today is the tracking day
+        (before 04:00 still yesterday, ippolit.day); symptoms keep calendar days."""
+        ui.update_date("selected_date", value=current_day())
+        ui.update_date_range("task_range", start=current_day(), end=current_day() + timedelta(days=30))
+        ui.update_date_range("food_range", start=current_day() - timedelta(days=30), end=current_day())
         ui.update_date("food_day", value=food_today())
         ui.update_date("sym_day", value=date.today())
-        ui.update_date("caf_start", value=date.today() - timedelta(days=2))
-        ui.update_date("caf_end", value=date.today())
+        ui.update_date("caf_start", value=current_day() - timedelta(days=2))
+        ui.update_date("caf_end", value=current_day())
 
     food_version = reactive.value(0)  # raised after every change: reloads foods and entries
     food_quick_message = reactive.value(None)  # (text, entry id for undo)
@@ -5114,7 +5119,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         if not ok:
             food_quick_message.set((f"Not saved: {result}", None))
             return
-        when = "" if result["day"] == date.today().isoformat() else f" ({short_day(date.fromisoformat(result['day']), date.today())})"
+        when = "" if result["day"] == current_day().isoformat() else f" ({short_day(date.fromisoformat(result['day']), current_day())})"
         amount = food_amount(result)
         what = f"{result['name']} ({amount})" if amount else result["name"]
         caffeine = f" Caffeine +{result['caffeine_mg']:g} mg." if result.get("caffeine_mg") else ""
@@ -5167,7 +5172,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         if not ok:
             food_log_message.set(f"Not saved: {result}")
             return
-        food_log_message.set(f"Logged {result['name']} for {short_day(date.fromisoformat(result['day']), date.today())}"
+        food_log_message.set(f"Logged {result['name']} for {short_day(date.fromisoformat(result['day']), current_day())}"
                              + (f" at {result['time']}" if result.get("time") else "") + "."
                              + (f" Caffeine +{result['caffeine_mg']:g} mg." if result.get("caffeine_mg") else ""))
         ui.update_text("food_free_text", value="")
@@ -5724,7 +5729,7 @@ def server(input: Inputs, output: Outputs, session: Session):
         if readings is None or trips is None:
             return None
         readings, trips = readings["readings"], trips["trips"]
-        end = date.today()
+        end = current_day()
         if days:
             start = end - timedelta(days=days - 1)
         else:

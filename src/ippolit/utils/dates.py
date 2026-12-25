@@ -5,8 +5,9 @@ from typing import List, Tuple
 
 
 def get_current_date() -> date:
-    """Get the current date."""
-    return date.today()
+    """The current tracking day: before 04:00 it is still the day before (ippolit.day)."""
+    from ..day import current_day
+    return current_day()
 
 
 def format_date(d: date) -> str:

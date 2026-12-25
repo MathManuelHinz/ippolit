@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Iterable, List, Optional, Sequence
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
+from ..day import DAY_START_HOUR, current_day
 from ..models import Tag, Task, task_tags
 
 # Created with an empty tag table (first start); they can be deleted like added ones
@@ -30,16 +31,17 @@ def _now() -> datetime:
 
 
 def today() -> date:
-    return date.today()
+    """The day it is for tasks: like all daily data, before 04:00 it is still the day before (ippolit.day)."""
+    return current_day()
 
 
-# Routine tasks (see routine_service): their day starts at this hour, so 01:30 still counts for the day before
-ROUTINE_DAY_START_HOUR = 4
+# Kept for callers from before the shared day rule (ippolit.day): routine tasks use the same day as all tasks
+ROUTINE_DAY_START_HOUR = DAY_START_HOUR
 
 
 def routine_today(now: Optional[datetime] = None) -> date:
-    """The day it is for the routines: before ROUTINE_DAY_START_HOUR it is still the day before."""
-    return ((now or datetime.now()) - timedelta(hours=ROUTINE_DAY_START_HOUR)).date()
+    """The day it is for the routines (the shared day rule, ippolit.day.current_day)."""
+    return current_day(now)
 
 
 class TaskService:
@@ -156,7 +158,7 @@ class TaskService:
 
     def complete(self, task_id: int, on: Optional[date] = None) -> Task:
         if on is None:
-            on = routine_today() if self.get(task_id).routine else today()
+            on = today()
         return self.update(task_id, {"completed_date": on})
 
     def reopen(self, task_id: int) -> Task:
@@ -271,7 +273,7 @@ def sort_tasks(tasks: List[Task], sort: str = "auto") -> List[Task]:
 
 
 def is_overdue(task: Task, on: Optional[date] = None) -> bool:
-    """Open and past its due date (a routine task's day lasts until 04:00)."""
+    """Open and past its due date (a day lasts until 04:00, see ippolit.day)."""
     if on is None:
-        on = routine_today() if task.routine else today()
+        on = today()
     return task.completed_date is None and task.due_date is not None and task.due_date < on

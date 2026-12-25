@@ -11,8 +11,8 @@ from ...services import EntryService, ScalarEntryService, ArrayEntryService, Tas
 from ...database import db_manager, tasks_db_manager
 from ...models import DataType, DataKind
 from ...services.routine_service import RoutineService, routine_counters
-from ...services.task_service import TaskService, routine_today
-from ...utils import get_current_date
+from ...services.task_service import TaskService
+from ...day import current_day
 from ..dependencies import (
     get_entry_service,
     get_scalar_entry_service,
@@ -46,7 +46,7 @@ async def quick_entry(
         None,
         description="Scalar: amount to add (default 1). Array: value to append (required). Boolean: ignored."
     ),
-    entry_date: Optional[date] = Query(None, description="Defaults to today"),
+    entry_date: Optional[date] = Query(None, description="Defaults to today (before 04:00: yesterday)"),
     # Apps like NFC Tools send POST parameters as a form body instead of in the URL
     form_value: Optional[float] = Form(None, alias="value", description="Same as the value query parameter"),
     data_type: DataType = Depends(quick_data_type),
@@ -57,7 +57,7 @@ async def quick_entry(
     """Add to a data type for today: scalars are incremented, arrays appended to, tasks completed.
     A routine counter ticks the routine's open task, which sets the counter."""
     if data_type.data_kind == DataKind.BOOLEAN and data_type.name in routine_counters():
-        day = entry_date or routine_today()
+        day = entry_date or current_day()
         with tasks_db_manager.session_factory() as tasks_db, db_manager.session_factory() as main_db:
             routines = RoutineService(tasks_db, main_db)
             task = routines.open_task(data_type.name)
@@ -68,7 +68,7 @@ async def quick_entry(
                 routines.set_counter(data_type.name, day, True)
                 logger.info("Quick entry: %s on %s done (no open routine task)", data_type.name, day)
         return TaskEntryRead.model_validate(task_service.get_entry(data_type.id, day))
-    entry_date = entry_date or get_current_date()
+    entry_date = entry_date or current_day()
     if value is None:
         value = form_value
 

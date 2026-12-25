@@ -1,4 +1,5 @@
-"""Tests of the TRMNL screen data: the weight plot shows finished days only, the day ends at 04:00.
+"""Tests of the TRMNL screen data: the weight plot shows finished days only, the totals are the ongoing
+day's, and the day ends at 04:00.
 
 Both databases are in memory. Run: .venv/bin/python -m unittest discover -s tests -v
 """
@@ -20,6 +21,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from ippolit.config import settings  # noqa: E402
 from ippolit.models import Base, DataKind, DataType, ScalarEntry, TimeseriesBase  # noqa: E402
+from ippolit.services import ArrayEntryService, ScalarEntryService  # noqa: E402
 from ippolit.trmnl.screen import gather, render  # noqa: E402
 
 TZ = timezone(timedelta(hours=1))
@@ -74,6 +76,46 @@ class WeightDaysTest(unittest.TestCase):
         data = gather(self.db, self.ts_db, now=at(26, 10))
         self.assertIn((date(2026, 12, 23), None), data.weights)
         self.assertTrue(render(data).startswith(b"\x89PNG"))
+
+
+class TotalsTest(unittest.TestCase):
+    """Hand washes (scalar) and caffeine (array) are the totals of the day that is still going on."""
+
+    def setUp(self):
+        main, timeseries = create_engine("sqlite://"), create_engine("sqlite://")
+        Base.metadata.create_all(main)
+        TimeseriesBase.metadata.create_all(timeseries)
+        self.db = sessionmaker(bind=main)()
+        self.ts_db = sessionmaker(bind=timeseries)()
+        hw = DataType(name="hw", data_kind=DataKind.SCALAR)
+        caffeine = DataType(name="caffeine", data_kind=DataKind.ARRAY)
+        self.db.add_all([hw, caffeine])
+        self.db.commit()
+        scalars, arrays = ScalarEntryService(self.db), ArrayEntryService(self.db)
+        scalars.create_or_update_entry(data_type_id=hw.id, date=date(2026, 12, 25), value=7.0)
+        scalars.create_or_update_entry(data_type_id=hw.id, date=date(2026, 12, 26), value=2.0)
+        arrays.create_or_update_entry(data_type_id=caffeine.id, date=date(2026, 12, 25), values=[95.0, 80.0])
+        arrays.create_or_update_entry(data_type_id=caffeine.id, date=date(2026, 12, 26), values=[40.0])
+
+    def tearDown(self):
+        self.db.close()
+        self.ts_db.close()
+
+    def totals(self, now):
+        return dict(gather(self.db, self.ts_db, now=now).counters)
+
+    def test_daytime_shows_the_calendar_day(self):
+        self.assertEqual(self.totals(at(26, 10)), {"Hand washes": 2.0, "Caffeine": 40.0})
+
+    def test_after_midnight_still_the_day_before(self):
+        self.assertEqual(self.totals(at(26, 1, 30)), {"Hand washes": 7.0, "Caffeine": 175.0})
+        self.assertEqual(self.totals(at(26, 3, 59)), {"Hand washes": 7.0, "Caffeine": 175.0})
+
+    def test_four_oclock_starts_the_new_day(self):
+        self.assertEqual(self.totals(at(26, 4)), {"Hand washes": 2.0, "Caffeine": 40.0})
+
+    def test_no_entry_is_zero(self):
+        self.assertEqual(self.totals(at(27, 10)), {"Hand washes": 0.0, "Caffeine": 0.0})
 
 
 if __name__ == "__main__":

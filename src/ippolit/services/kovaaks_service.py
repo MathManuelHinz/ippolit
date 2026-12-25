@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Set
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..day import DAY_START as SHARED_DAY_START, day_of as shared_day_of
 from ..models import DataKind, KovaaksGoal, KovaaksRun
 from .entry_service import EntryService, ScalarEntryService
 
@@ -36,7 +37,7 @@ PASS_MAX_GAP = timedelta(minutes=30)
 # Daily count of complete runs in the main database; a run started before 04:00
 # counts for the previous day, like a weighing
 DAILY_DATA_TYPE = ("kovaaks_runs", "Complete runs of the KovaaK's VT Novice playlist", "runs")
-DAY_START = timedelta(hours=4)
+DAY_START = SHARED_DAY_START  # the shared day rule (ippolit.day)
 
 # Viscose Benchmarks S2, difficulty "Easier" (KovaaK's benchmark 2335): its scenarios in
 # the order of the benchmark as (category, subcategory, scenario, score targets). The 9
@@ -110,7 +111,7 @@ DEFAULT_RUN = timedelta(seconds=60)
 
 def day_of(moment: datetime) -> date:
     """The day a run counts for: days start at 04:00, as everywhere in ippolit."""
-    return (moment - DAY_START).date()
+    return shared_day_of(moment)
 
 
 def benchmark_entry(scenario: Optional[str]) -> Optional[tuple]:

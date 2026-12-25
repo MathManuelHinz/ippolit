@@ -45,6 +45,7 @@ from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
 from ..config import settings
+from ..day import day_of
 from ..database import db_manager, timeseries_db_manager
 from ..models import DataKind
 from ..services import EntryService, ScalarEntryService, TimeseriesService
@@ -61,7 +62,6 @@ SCOPES = [
 LIST_PAGE_SIZE = 10000
 ROLLUP_MAX_DAYS = {"heart-rate": 14}  # API limit of a daily roll-up range, 90 days for other types
 OWNERSHIP_KEEP_DAYS = 60
-WEIGHT_DAY_START = timedelta(hours=4)  # weighing before 04:00 counts for the previous day
 
 HEART_RATE_SERIES = {
     "name": "heart_rate",
@@ -264,7 +264,7 @@ def fetch_weight(api: GoogleHealth, first: date) -> Daily:
         sample_time = weight["sampleTime"]
         local = _local_datetime(sample_time["physicalTime"], sample_time.get("utcOffset", "0s"))
         kg = float(weight["weightGrams"]) / 1000
-        day = (local - WEIGHT_DAY_START).date()
+        day = day_of(local)  # weighing before 04:00 counts for the previous day
         # Before 04:00 on `first` belongs to a day whose earlier measurements weren't fetched
         if day >= first and (day not in earliest or local < earliest[day][0]):
             earliest[day] = (local, kg)

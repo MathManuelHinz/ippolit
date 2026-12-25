@@ -20,6 +20,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from ippolit.models import Base, DataKind, DataType, Task, TaskEntry, TasksBase  # noqa: E402
 from ippolit.services.routine_service import Routine, RoutineService  # noqa: E402
+from ippolit.day import current_day  # noqa: E402
 from ippolit.services.task_service import TaskService, is_overdue, routine_today  # noqa: E402
 
 ROUTINES = [Routine("plants", "Water plants", "daily"), Routine("tidy", "Tidy up", "daily"),
@@ -70,14 +71,15 @@ class RoutineTest(unittest.TestCase):
         self.assertEqual(self.service.ensure_counters(), [])  # nothing more to do
 
     def test_day_starts_at_four(self):
-        self.assertEqual(routine_today(at(26, 3, 59)), FRI)
-        self.assertEqual(routine_today(at(26, 4, 0)), date(2026, 12, 26))
+        self.assertEqual(current_day(at(26, 3, 59)), FRI)
+        self.assertEqual(current_day(at(26, 4, 0)), date(2026, 12, 26))
+        self.assertEqual(routine_today(at(26, 3, 59)), FRI)  # the old name, kept for callers
 
     def test_not_overdue_before_four(self):
         self.service.run(at(25, 10))
         task = self.service.open_task("tidy")
-        self.assertFalse(is_overdue(task, routine_today(at(26, 2))))  # 02:00: still its day
-        self.assertTrue(is_overdue(task, routine_today(at(26, 5))))
+        self.assertFalse(is_overdue(task, current_day(at(26, 2))))  # 02:00: still its day
+        self.assertTrue(is_overdue(task, current_day(at(26, 5))))
 
     def test_created_on_their_day(self):
         out = self.service.run(at(25, 10))

@@ -46,8 +46,9 @@ POST http://<PC-IP>:8008/api/v1/quick/caffeine?value=95   # append 95 mg
 - booleans (`shower`, `shave`, ...): set to done; for a routine task (see Tasks in the
   README) this ticks its open task
 
-It uses names instead of IDs and the server's date (Europe/Berlin), so the
-phone never has to format a date or handle JSON and needs no request body.
+It uses names instead of IDs and the server's date (Europe/Berlin; a day starts at
+04:00, so a tap at 01:30 still counts for the day before), so the phone never has to
+format a date or handle JSON and needs no request body.
 Optional `?entry_date=YYYY-MM-DD` books it on another day. All endpoints are
 listed at `http://<PC-IP>:8008/docs` under *Quick Entry*.
 

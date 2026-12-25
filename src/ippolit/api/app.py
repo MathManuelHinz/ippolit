@@ -17,7 +17,7 @@ from ..database import (
 from ..services import DailyLayoutService, FoodService, KovaaksService, TaskService
 from ..services.routine_service import RoutineService
 from ..services.zero_fill_service import ZeroFillService
-from ..utils import get_current_date
+from ..day import current_day
 from .. import trmnl
 from ..collectors import bambu, gcal, miele, mova, pleos, zigbee
 from .routes import data_types, entries, daily, shiny_export, quick, timeseries, kovaaks, laundry, printer, vacuum, notes, tasks, car, food, symptoms, caffeine, doors, calendar
@@ -34,7 +34,7 @@ def _fill_daily_defaults_hourly() -> None:
     days (ZeroFillService) at startup and every hour after."""
     while True:
         try:
-            today = get_current_date()
+            today = current_day()
             with db_manager.session_factory() as db:
                 written = DailyLayoutService(db).fill_daily_defaults(
                     today - timedelta(days=DAILY_DEFAULTS_LOOKBACK_DAYS), today)

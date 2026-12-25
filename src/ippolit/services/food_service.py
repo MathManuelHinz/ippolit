@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from itertools import permutations
 from typing import Dict, List, Optional, Protocol
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..day import DAY_START as SHARED_DAY_START, day_of
 from ..models import FoodEntry, FoodItem, FoodItemPart
 
-# Like a weighing, something eaten before 04:00 counts for the previous day
-DAY_START = timedelta(hours=4)
+# Like a weighing, something eaten before 04:00 counts for the previous day (the shared day rule)
+DAY_START = SHARED_DAY_START
 # Caffeine per drink; logging the drink adds it to the daily caffeine counter of the main database
 HUEL_LATTE = "Huel Black: Caffè Latte"
 HUEL_LATTE_CAFFEINE_MG = 95.0
@@ -80,7 +81,7 @@ def _now() -> datetime:
 
 def current_day_and_time() -> tuple[date, str]:
     now = datetime.now()
-    return (now - DAY_START).date(), now.strftime("%H:%M")
+    return day_of(now), now.strftime("%H:%M")
 
 
 class CaffeineCounter(Protocol):

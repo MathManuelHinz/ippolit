@@ -123,7 +123,7 @@ async def update_task(task_id: int, body: TaskUpdate) -> TaskRead:
 
 @router.post("/{task_id}/complete", response_model=TaskRead)
 async def complete_task(task_id: int, body: Optional[TaskComplete] = None) -> TaskRead:
-    """Mark a task done, today or on the given day (routine tasks: a day starts at 04:00)."""
+    """Mark a task done, today or on the given day (a day starts at 04:00, see ippolit.day)."""
     return _change(task_id, lambda service: service.complete(task_id, body.completed_date if body else None))
 
 

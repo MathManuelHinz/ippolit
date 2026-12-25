@@ -17,6 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..day import day_of
 from ..models import ArrayEntry, ArrayEntryValue, DataKind, DataType, ScalarEntry, TaskEntry
 
 # Variables that get a 0 on tracked days without a value
@@ -106,5 +107,5 @@ class ZeroFillService:
     def fill_due(self, now: datetime, lookback_days: int = 30, dry_run: bool = False) -> Dict[str, List[date]]:
         """The regular run: the last lookback_days days that are at least ZERO_FILL_GRACE_DAYS old,
         counted from the day that starts at 04:00 (at 02:00 yesterday is not over yet)."""
-        end = (now - timedelta(hours=4)).date() - timedelta(days=ZERO_FILL_GRACE_DAYS)
+        end = day_of(now) - timedelta(days=ZERO_FILL_GRACE_DAYS)
         return self.fill(end - timedelta(days=lookback_days - 1), end, dry_run=dry_run)

@@ -5,7 +5,7 @@ title and "daily" or a weekday.
 - A routine's task appears on its day and stays until its next one appears. If it is still open
   then, it is deleted and its counter gets 0 on the day it appeared ("no").
 - Ticking it done writes 1 ("yes") on the day it was done; untick it and that 1 goes again.
-- A day starts at 04:00 (task_service.ROUTINE_DAY_START_HOUR): a chore ticked at 01:30 counts for the day before.
+- A day starts at 04:00 (the shared day rule, ippolit.day): a chore ticked at 01:30 counts for the day before.
 - The website never shows done routine tasks and does not set their counters by hand.
 The counters live in the main database (TaskEntry), the tasks in the tasks database.
 """
@@ -20,8 +20,9 @@ from typing import Dict, List, Optional
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..day import current_day
 from ..models import DataKind, DataType, Task, TaskEntry
-from .task_service import TaskService, routine_today  # noqa: F401 (routine_today: for callers)
+from .task_service import TaskService
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +124,7 @@ class RoutineService:
     def run(self, now: Optional[datetime] = None) -> Dict[str, List[str]]:
         """Expire the routine tasks whose next one is due and create the tasks due now.
         Returns {"created": [...], "expired": [...]} as "counter day" texts."""
-        today = routine_today(now)
+        today = current_day(now)
         tasks = TaskService(self.tasks_db)
         out: Dict[str, List[str]] = {"created": [], "expired": []}
         for routine in self.routines:

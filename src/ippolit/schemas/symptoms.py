@@ -10,7 +10,7 @@ from .food import _time
 
 class SymptomCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100, description="e.g. headache, nausea")
-    day: Optional[date] = Field(None, description="Start day. Default: today (before 04:00: yesterday)")
+    day: Optional[date] = Field(None, description="Start day. Default: today (the calendar day: a symptom has a clock time)")
     time: Optional[str] = Field(None, description="Start HH:MM; default: now if day is not given")
     end_day: Optional[date] = Field(None, description="End day; default: the start day (next day if the end "
                                                       "time is before the start time)")

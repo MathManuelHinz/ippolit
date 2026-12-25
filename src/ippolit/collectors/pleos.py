@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from ..config import settings
+from ..day import day_of_utc
 from ..database import car_db_manager
 from ..models import CarReading, CarTrip, DataKind
 from .daily import write_daily_values
@@ -35,8 +36,6 @@ BRANDS = ("hyundai", "kia", "genesis")
 TIMEOUT = 30
 # The driving data API returns at most 7 days per request
 TRIP_DAYS = 7
-# Like a weighing, something before 04:00 counts for the previous day
-DAY_START = timedelta(hours=4)
 CHARGING_STATUSES = {"charging", "fastCharging", "wirelessCharging"}
 # A rise of the battery level by this much between two reports also counts as charging
 CHARGE_RISE = 2.0
@@ -60,8 +59,8 @@ def _utc(text: Optional[str]) -> Optional[datetime]:
 
 
 def _day(utc: datetime) -> date:
-    """Local day of a naive UTC time, starting at 04:00."""
-    return (utc.replace(tzinfo=timezone.utc).astimezone() - DAY_START).date()
+    """Local day of a naive UTC time, starting at 04:00 (ippolit.day)."""
+    return day_of_utc(utc)
 
 
 class Pleos:

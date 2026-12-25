@@ -35,7 +35,6 @@ import threading
 import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
-from datetime import time as dtime
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -43,6 +42,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..day import day_of_utc, day_start_utc
 from ..database import printer_db_manager
 from ..models import DataKind, PrintJob, PrinterState, PrinterWatch
 from .daily import write_daily_values
@@ -69,8 +69,6 @@ SWITCHED_OFF = "switched off"  # the printer went away in the middle of the job
 # tray_now values that are not a slot of an AMS
 NO_TRAY, EXTERNAL_SPOOL = 255, 254
 
-# Like a weighing, something before 04:00 counts for the previous day
-DAY_START = timedelta(hours=4)
 # Shorter jobs (started by mistake and stopped) are not counted
 MIN_JOB = timedelta(minutes=2)
 # Without an update for this long, the end of a job is estimated from its remaining time
@@ -286,8 +284,8 @@ def _now() -> datetime:
 
 
 def _day(utc: datetime) -> date:
-    """Local day of a naive UTC time, starting at 04:00."""
-    return (utc.replace(tzinfo=timezone.utc).astimezone() - DAY_START).date()
+    """Local day of a naive UTC time, starting at 04:00 (ippolit.day)."""
+    return day_of_utc(utc)
 
 
 def _number(value: Any) -> Optional[float]:
@@ -541,8 +539,7 @@ def close_lost_job(serial: str, now: Optional[datetime] = None) -> bool:
 
 def _local_day_start(day: date) -> datetime:
     """The naive UTC time at which `day` begins (04:00 local)."""
-    local = datetime.combine(day, dtime()).astimezone() + DAY_START
-    return local.astimezone(timezone.utc).replace(tzinfo=None)
+    return day_start_utc(day)
 
 
 def watched_enough(day: date, seconds: int, now: datetime) -> bool:

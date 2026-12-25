@@ -32,6 +32,7 @@ os.environ["IPPOLIT_CALENDAR_CONFIG_FILE"] = f"{TMP}/no_gcal.json"  # never the 
 os.chdir(TMP)
 
 from ippolit.database import car_db_manager, db_manager  # noqa: E402
+from ippolit.day import current_day  # noqa: E402
 
 db_manager.create_tables()  # the main database is normally made by Alembic
 car_db_manager.create_tables()
@@ -86,7 +87,7 @@ def call(method, path, body=None, **params):
 
 import urllib.parse  # noqa: E402
 
-TODAY = date.today()
+TODAY = current_day()  # the tracking day: before 04:00 still yesterday (ippolit.day)
 D = lambda n: (TODAY + timedelta(days=n)).isoformat()  # noqa: E731
 
 

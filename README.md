@@ -15,6 +15,15 @@ A Python-based personal data tracking application with database storage and Pyth
 - **Daily Layout Management**: Automatic empty entry creation and templates
 - **Data Export**: Pandas-compatible formats (tidy/long and wide formats)
 
+## The day starts at 04:00
+
+All daily values follow one rule (`src/ippolit/day.py`): a day starts at 04:00 and lasts until
+04:00 the next morning, so a weighing at 01:30 before sleeping, a coffee after midnight or a chore
+ticked at 02:00 still counts for the day before. Quick/NFC entries, the API defaults, the tasks
+(today, overdue, ticking off), the date fields of the website, the collectors and the TRMNL totals
+all use it. Change the hour with `IPPOLIT_TRACKING_DAY_START_HOUR` (default 4). Clock times,
+time series, the calendar (iCal) views and symptom start days stay on calendar dates.
+
 ## Quick Start
 
 ### 1. Installation
@@ -694,7 +703,7 @@ python -m ippolit.collectors.miele_local keys
 ## Tasks
 
 To-dos in a separate database `tasks.db` (not in git; created at API startup and
-included in the database backups). Days are local dates.
+included in the database backups). Days are local tracking days (from 04:00, see above).
 
 - **Fields:** title, notes, tags, a planned date (when you want to do it), a due
   date (when it has to be done) and a completion date. A task is done when it has a
@@ -820,8 +829,9 @@ included in the database backups). Days are calendar days (no 04:00 shift).
 display ("bring your own server"), so the device gets its image directly from
 this PC and nothing goes through trmnl.com. The screen shows the current outside
 and inside temperature, the inside CO2, a plot of the weight of the last
-7 days and, next to it, today's hand wash count (`hw`) and caffeine total (sum
-of today's caffeine values; see `COUNTERS` in `screen.py`). It is drawn as a 1872x1404 PNG with 16 grays.
+7 finished days and, next to it, the hand wash count (`hw`) and caffeine total (sum
+of the caffeine values; see `COUNTERS` in `screen.py`) of the day still going on: until
+04:00 that is the day before. It is drawn as a 1872x1404 PNG with 16 grays.
 
 - **Setup:** in the device's WiFi setup page (captive portal), set the custom
   server / API URL to `http://<IP of this PC>:8008` (e.g. `http://192.168.1.135:8008`).
@@ -875,6 +885,9 @@ export IPPOLIT_MIELE_LANGUAGE="en"
 
 # Tasks
 export IPPOLIT_TASKS_URL="sqlite:///./tasks.db"
+
+# Hour at which a tracking day starts (before it, it is still the day before)
+export IPPOLIT_TRACKING_DAY_START_HOUR="4"
 
 # Food
 export IPPOLIT_FOOD_URL="sqlite:///./food.db"

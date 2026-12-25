@@ -14,8 +14,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy.orm import Session
 
-from ..collectors.google_health import WEIGHT_DAY_START
 from ..config import settings
+from ..day import current_day
 from ..models import DataKind
 from ..services import ArrayEntryService, EntryService, ScalarEntryService, TimeseriesService
 
@@ -36,7 +36,7 @@ AIR_SERIES = [
 # How far back to look for the newest air value
 AIR_LOOKBACK = timedelta(hours=6)
 
-# Today's totals shown next to the weight plot: (data type name, label); arrays are summed
+# Totals of the ongoing day (until 04:00) shown next to the weight plot: (data type name, label); arrays are summed
 COUNTERS = [
     ("hw", "Hand washes"),
     ("caffeine", "Caffeine"),
@@ -89,9 +89,10 @@ def gather(main_db: Session, timeseries_db: Session, now: Optional[datetime] = N
                 item.time, item.value = points[-1]
         data.air.append(item)
 
-    today = now.date()
-    # Weight is logged before sleeping, so the ongoing day (until 04:00) has none yet: show finished days only
-    last_day = (now - WEIGHT_DAY_START).date() - timedelta(days=1)
+    # The ongoing day lasts until 04:00 (ippolit.day): its totals still count, e.g. a coffee after midnight
+    today = current_day(now)
+    # Weight is logged before sleeping, so the ongoing day has none yet: show finished days only
+    last_day = today - timedelta(days=1)
     days = [last_day - timedelta(days=i) for i in range(settings.trmnl.weight_days - 1, -1, -1)]
     values = {}
     weight = EntryService(main_db).get_data_type_by_name("weight")

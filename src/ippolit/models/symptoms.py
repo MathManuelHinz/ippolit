@@ -1,10 +1,10 @@
 """Symptom log models - health notes: which symptom, when it started and ended, how bad.
 
 Like the food tables, these live in a separate database (settings.symptoms.url) with their own
-declarative base and are created with create_all instead of Alembic. `day` is the local day the
-symptom started (before 04:00 counts for the previous day by default, like the other daily
-values); `time` the local start time (HH:MM) if known. `end_day`/`end_time` say when it ended;
-both empty means it is still going on. created_at/updated_at are naive UTC.
+declarative base and are created with create_all instead of Alembic. `day` is the local calendar
+day the symptom started (no 04:00 shift as for the other daily values: start = day + time has to
+read naturally); `time` the local start time (HH:MM) if known. `end_day`/`end_time` say when it
+ended; both empty means it is still going on. created_at/updated_at are naive UTC.
 """
 
 from __future__ import annotations
