@@ -241,6 +241,11 @@ class GoogleHealthSettings(BaseSettings):
         default=10.0,
         description="Seconds a TRMNL refresh waits for the Google sync it starts before drawing the screen"
     )
+    notice_delay_minutes: float = Field(
+        default=60.0,
+        description="The TRMNL screen shows 'Google not reachable' only after this long without a fully "
+                    "successful sync ('Google login needed' is shown at once)"
+    )
 
     model_config = SettingsConfigDict(env_prefix="IPPOLIT_GOOGLE_", env_file=".env", extra="ignore")
 

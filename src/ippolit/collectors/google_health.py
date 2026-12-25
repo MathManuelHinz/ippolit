@@ -96,12 +96,45 @@ class LoginRequired(Exception):
     """There is no valid Google login; run with --login."""
 
 
+LOGIN_NEEDED = "Google login needed"
+
+
 @dataclass
 class SyncStatus:
     """Outcome of the last sync, shown on the TRMNL screen."""
 
     last_success: Optional[datetime] = None
-    problem: Optional[str] = None
+    problem: Optional[str] = None  # problem of the latest sync, as it is
+    problem_since: Optional[datetime] = None  # first sync with a problem since the last fully successful one
+
+    def notice(self, now: Optional[datetime] = None) -> Optional[str]:
+        """The problem to show on the screen, or None.
+
+        Google sometimes fails a single request (e.g. a 503), and the next sync
+        works again, so a connection problem is shown only once there has been
+        no fully successful sync for notice_delay_minutes. A needed login is
+        shown at once, since only the user can fix it.
+        """
+        if self.problem is None or self.problem == LOGIN_NEEDED:
+            return self.problem
+        since = self.last_success or self.problem_since
+        if since is None:
+            return self.problem
+        now = now or datetime.now(timezone.utc)
+        if now - since >= timedelta(minutes=settings.google.notice_delay_minutes):
+            return self.problem
+        return None
+
+    def record(self, problems: List[str], now: Optional[datetime] = None) -> None:
+        """Keep the outcome of a sync: its first problem, or the time of a sync without any."""
+        now = now or datetime.now(timezone.utc)
+        self.problem = problems[0] if problems else None
+        if problems:
+            if self.problem_since is None:
+                self.problem_since = now
+        else:
+            self.last_success = now
+            self.problem_since = None
 
 
 @dataclass
@@ -411,7 +444,7 @@ def sync_heart_rate(api: GoogleHealth, since: Optional[datetime] = None) -> int:
 def _problem(error: Exception) -> str:
     response = getattr(error, "response", None)
     if response is not None and response.status_code in (401, 403):
-        return "Google login needed"  # e.g. a permission not granted yet
+        return LOGIN_NEEDED  # e.g. a permission not granted yet
     return "Google not reachable"
 
 
@@ -466,16 +499,14 @@ def run_sync(**kwargs: Any) -> Optional[SyncResult]:
         problems = result.problems
     except (LoginRequired, RefreshError) as e:
         log.warning("%s, run: python -m ippolit.collectors.google_health --login", e)
-        problems = ["Google login needed"]
+        problems = [LOGIN_NEEDED]
     except (requests.RequestException, TransportError) as e:
         log.warning("Google Health sync failed: %s", e)
         problems = ["Google not reachable"]
     except Exception:
         log.exception("Google Health sync failed")
         problems = ["Google sync failed"]
-    status.problem = problems[0] if problems else None
-    if not problems:
-        status.last_success = datetime.now(timezone.utc)
+    status.record(problems)
     return result
 
 

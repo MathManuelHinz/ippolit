@@ -281,6 +281,11 @@ be run by hand, e.g. with `--since 2026-01-01` for older data.
   Log in with `python -m ippolit.collectors.google_health --login` (opens the
   browser). While the app is in "Testing" mode, the login expires after 7 days;
   the TRMNL screen then shows "Google login needed".
+- **Sync problems:** Google sometimes fails a single request (e.g. a 503), and the
+  next sync works again. The TRMNL screen therefore shows "Google not reachable"
+  only after an hour without a fully successful sync
+  (`IPPOLIT_GOOGLE_NOTICE_DELAY_MINUTES`, default 60); "Google login needed" is
+  shown at once. The log still has every failed request.
 - **Sleep tab:** the night's values have a tab of their own: last night with its
   phases, the phases of each night as stacked bars with the total and the time
   actually asleep on top, bedtime and wake-up as clock times, and a table of

@@ -30,7 +30,7 @@ _images_lock = threading.Lock()
 
 
 def _render(main_db: Session, timeseries_db: Session, width: int, height: int) -> str:
-    png = render(gather(main_db, timeseries_db, notice=google_health.status.problem), width, height)
+    png = render(gather(main_db, timeseries_db, notice=google_health.status.notice()), width, height)
     # The firmware caches images by filename, so it must change exactly when the image does
     filename = "ippolit-" + hashlib.sha1(png).hexdigest()[:12]
     with _images_lock:
@@ -102,7 +102,7 @@ def preview(
     timeseries_db: Session = Depends(get_timeseries_db),
 ) -> Response:
     """The current screen, for viewing in a browser."""
-    data = gather(main_db, timeseries_db, notice=google_health.status.problem)
+    data = gather(main_db, timeseries_db, notice=google_health.status.notice())
     return Response(render(data, *_size(width, height)), media_type="image/png")
 
 
