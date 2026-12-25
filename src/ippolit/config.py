@@ -249,7 +249,7 @@ class TrmnlSettings(BaseSettings):
     """TRMNL X screen settings (the device uses ippolit as its server)."""
 
     refresh_rate: int = Field(default=900, description="Seconds the device sleeps between screen updates")
-    weight_days: int = Field(default=7, description="Days shown in the weight plot, including today")
+    weight_days: int = Field(default=7, description="Finished days shown in the weight plot; the ongoing day (until 04:00) is left out")
     stale_minutes: float = Field(
         default=10.0,
         description="Air values older than this are shown grey with their time"

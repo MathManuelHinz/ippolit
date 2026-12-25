@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy.orm import Session
 
+from ..collectors.google_health import WEIGHT_DAY_START
 from ..config import settings
 from ..models import DataKind
 from ..services import ArrayEntryService, EntryService, ScalarEntryService, TimeseriesService
@@ -89,11 +90,13 @@ def gather(main_db: Session, timeseries_db: Session, now: Optional[datetime] = N
         data.air.append(item)
 
     today = now.date()
-    days = [today - timedelta(days=i) for i in range(settings.trmnl.weight_days - 1, -1, -1)]
+    # Weight is logged before sleeping, so the ongoing day (until 04:00) has none yet: show finished days only
+    last_day = (now - WEIGHT_DAY_START).date() - timedelta(days=1)
+    days = [last_day - timedelta(days=i) for i in range(settings.trmnl.weight_days - 1, -1, -1)]
     values = {}
     weight = EntryService(main_db).get_data_type_by_name("weight")
     if weight:
-        for entry in ScalarEntryService(main_db).get_entries_range(weight.id, days[0], today):
+        for entry in ScalarEntryService(main_db).get_entries_range(weight.id, days[0], last_day):
             if entry.value is not None:
                 values[entry.date] = entry.value
     data.weights = [(day, values.get(day)) for day in days]
@@ -240,9 +243,9 @@ def _draw_weight(canvas: _Canvas, data: ScreenData, right: float):
         tick += step
 
     for i, (day, _) in enumerate(data.weights):
-        is_today = day == data.now.date()
+        newest = i == len(data.weights) - 1
         canvas.text(x_of(i), HEIGHT - 80, day.strftime("%a %-d"), 38,
-                    "Bold" if is_today else "Regular", fill=BLACK if is_today else DARK, anchor="ms")
+                    "Bold" if newest else "Regular", fill=BLACK if newest else DARK, anchor="ms")
 
     # The line is broken where a day has no entry
     for (i, a), (j, b) in zip(known, known[1:]):
