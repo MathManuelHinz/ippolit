@@ -77,6 +77,8 @@ AUTOMATIC_METRICS = {
 # The yes/no counters of the routine tasks (IPPOLIT_TRACKING_ROUTINES) are set by ticking the task in the
 # Tasks tab (or by an NFC tag), never in the daily form: shown read-only with the automatic values
 AUTOMATIC_METRICS |= {r["counter"] for r in settings.tracking.routines}
+# Yes/no values no longer asked in the daily form and never saved from it; their history stays in the database
+RETIRED_FORM_METRICS = {"exercise"}
 # Automatic values shown as a clock time (hours after midnight, 24.5 = 00:30)
 CLOCK_METRICS = {"sleep_start", "sleep_end"}
 # Automatic values shown without decimals
@@ -2370,8 +2372,7 @@ app_ui = ui.page_navbar(
                     max=date(2030, 12, 31)
                 ),
                 ui.hr(),
-                ui.output_ui("tasks_ui"),
-                ui.hr(),
+                ui.output_ui("tasks_ui"),  # each yes/no row ends with its own rule; empty: nothing at all
                 ui.input_action_button(
                     "refresh_data",
                     "Refresh Data",
@@ -3108,9 +3109,9 @@ def server(input: Inputs, output: Outputs, session: Session):
 
         tasks = current_daily_data.get("tasks", {})
         converted_tasks = {name: {"completed": td.get("completed", False), "exists": td.get("exists", False)} for name, td in tasks.items()}
-        boolean_types = [dt for dt in current_data_types
-                         if dt.get("data_kind") == "boolean" and dt.get("name") not in AUTOMATIC_METRICS]
-        # the weekly chores are routine tasks now (AUTOMATIC_METRICS): the rest shows every day
+        boolean_types = [dt for dt in current_data_types if dt.get("data_kind") == "boolean"
+                         and dt.get("name") not in AUTOMATIC_METRICS | RETIRED_FORM_METRICS]
+        # routine counters (AUTOMATIC_METRICS) and retired ones are left out: the rest shows every day
         visible = boolean_types
 
         if not visible:
@@ -3306,7 +3307,7 @@ def server(input: Inputs, output: Outputs, session: Session):
             data_type_id = dt.get("id")
             kind = dt.get("data_kind")
 
-            if name in AUTOMATIC_METRICS:
+            if name in AUTOMATIC_METRICS or name in RETIRED_FORM_METRICS:
                 continue
             
             if not name or not data_type_id or not kind:
